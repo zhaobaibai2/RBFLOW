@@ -1,0 +1,18 @@
+{
+  "schema": "risk-baselines-code-delivery-v1",
+  "branch": "feat/toydrive-risk-baselines-20261006",
+  "base_commit": "59d3ecb59f1ae9625cf8b196a611c0166f43634e",
+  "status": "WRITTEN_AND_STATICALLY_REVIEWED_NOT_EXECUTED",
+  "methods": ["TD3", "TD3_LAG", "FCSRL_TD3_LAG", "FISOR", "DIFFUSION_BC"],
+  "new_scene_code": false,
+  "old_files_modified": false,
+  "user_requested_no_tests": true,
+  "tests_executed": 0,
+  "syntax_or_import_checks_executed": 0,
+  "model_initializations_executed": 0,
+  "training_updates_executed": 0,
+  "environment_steps_executed": 0,
+  "upstream_numerical_equivalence": "NOT_VERIFIED",
+  "gpu_resources_and_metadrive_integration": "NOT_RUNTIME_VERIFIED",
+  "claims": "Implementation is an explicitly documented Task V1 JAX adaptation. Author benchmark scores and safety guarantees do not transfer by code delivery. No output is represented as an experiment result."
+}

@@ -1,0 +1,57 @@
+{
+  "schema": "rbflow-formal-run-config-v1",
+  "scenario_manifest": "formal_scenario_manifest.json",
+  "cohort_seed": 1,
+  "count_per_family": 8,
+  "common_training": {
+    "steps": 1000000,
+    "seeds": [0, 1, 2],
+    "workers": 8,
+    "max_steps": 400,
+    "memory_fraction": 0.8,
+    "learning_starts": 1000,
+    "replay_size": 1000000,
+    "batch_size": 256,
+    "hidden_dim": 256,
+    "gamma": 0.99,
+    "tau": 0.005,
+    "actor_lr": 0.0003,
+    "critic_lr": 0.0003,
+    "alpha_lr": 0.0003,
+    "gradient_steps": 1,
+    "log_interval": 1000,
+    "checkpoint_every": 100000
+  },
+  "algorithm_specific": {
+    "SAC-JAX": {},
+    "SAC-Lagrangian-JAX": {
+      "cost_budget": 0.1,
+      "initial_lambda": 1.0,
+      "lambda_lr": 0.0003,
+      "cost_critic_lr": 0.0003
+    },
+    "DASAC-fixed-epsilon-JAX": {
+      "risk_sequence_length": 5,
+      "risk_critic_lr": 0.0003,
+      "safe_actor_lr": 0.0003,
+      "dasac_lambda_lr": 0.03,
+      "dasac_initial_lambda": 10.0,
+      "dual_update_interval": 12,
+      "epsilon": 0.1,
+      "risk_channels": [32, 16],
+      "risk_kernel_size": 2,
+      "risk_dropout": 0.2
+    }
+  },
+  "worker_selection": {
+    "candidates": [6, 8, 10],
+    "selected": 8,
+    "selection_rule": "highest measured MetaDrive environment steps per second; ties prefer fewer workers",
+    "benchmark_command": "baselines/scripts/benchmark_workers.py --workers 6 8 10 --steps 100"
+  },
+  "formal_evaluation": {
+    "roles": ["PROBE", "RELEASE", "TEST_ID", "TEST_STRESS"],
+    "policy": "deterministic tanh(mu)",
+    "max_steps": 400
+  }
+}

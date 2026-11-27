@@ -1,0 +1,14 @@
+{
+  "hidden": 32,
+  "horizon": 8,
+  "heads": 3,
+  "td_horizons": [2, 4, 8],
+  "td_weights": [0.2, 0.3, 0.5],
+  "candidates": 8,
+  "actor_candidates": 8,
+  "nfe": 4,
+  "continuation_pool": 2,
+  "continuation_samples": 1,
+  "window_stride": 2,
+  "initial_risk": 0.05
+}

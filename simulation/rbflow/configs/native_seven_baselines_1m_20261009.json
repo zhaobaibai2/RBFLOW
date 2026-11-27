@@ -1,0 +1,131 @@
+{
+  "schema": "rbflow-native-seven-baselines-1m-v1",
+  "scene_manifest": "scenarios/task_scenarios_v1/cohort_20261004_integration/manifest.json",
+  "observation": {
+    "version": "task_scenarios_v1-native-lidar-neighbors-time-v1",
+    "dimension": 312,
+    "action": "steering,longitudinal in [-1,1]"
+  },
+  "seeds": [
+    9109,
+    9203,
+    9301
+  ],
+  "environment": {
+    "max_steps": 1000,
+    "observation_time_scale_steps": 1000,
+    "physics_dt": 0.01,
+    "decision_repeat": 5,
+    "lidar_rays": 240,
+    "lidar_distance": 50.0,
+    "neighbor_slots": 4,
+    "driving_reward": 1.0,
+    "speed_reward": 0.1,
+    "success_reward": 10.0,
+    "collision_penalty": 5.0,
+    "offroad_penalty": 5.0,
+    "families": [
+      "normal",
+      "follow_brake",
+      "cut_in",
+      "obstacle_boundary",
+      "yield_recover"
+    ]
+  },
+  "training": {
+    "shared_environment_steps_per_trainable_method_seed": 1000000,
+    "environment_workers_per_lane": 2,
+    "steps_per_update": 8,
+    "batch_size": 256,
+    "learning_starts": 5000,
+    "memory_fraction_per_jax_process": 0.2,
+    "replay_size": 100000,
+    "episode_max_steps": 1000,
+    "initialization": "fresh_random_per_new_seed",
+    "budget_basis": "1,000,000 actual environment transitions per trainable method and seed; fresh initialization; same three registered seeds; D uses 100 rounds x 2 workers x 5,000 steps; same 312-D task law and paired untouched TEST_ID/TEST_OOD rows",
+    "steps_per_worker_per_round": 5000,
+    "checkpoint_every_steps": 100000
+  },
+  "evaluation": {
+    "roles": [
+      "TEST_ID",
+      "TEST_OOD"
+    ],
+    "workers_per_lane": 2,
+    "episode_max_steps": 1000,
+    "scene_pairing": "all methods use the exact same registered role rows",
+    "expected_episodes_per_role": {
+      "TEST_ID": 200,
+      "TEST_OOD": 40
+    }
+  },
+  "methods": [
+    {
+      "id": "dasac",
+      "kind": "jax_baseline",
+      "algorithm": "dasac_fixed_epsilon",
+      "trainable": true
+    },
+    {
+      "id": "cfm",
+      "kind": "jax_baseline",
+      "algorithm": "cfm_flow",
+      "trainable": true
+    },
+    {
+      "id": "safecfm",
+      "kind": "jax_baseline",
+      "algorithm": "safe_cfm_prediction_correction",
+      "trainable": true
+    },
+    {
+      "id": "sac",
+      "kind": "jax_baseline",
+      "algorithm": "sac",
+      "trainable": true
+    },
+    {
+      "id": "saclag",
+      "kind": "jax_baseline",
+      "algorithm": "sac_lagrangian",
+      "trainable": true
+    },
+    {
+      "id": "mpc",
+      "kind": "rule_based",
+      "rule_method": "mpc",
+      "trainable": false
+    },
+    {
+      "id": "cbf",
+      "kind": "rule_based",
+      "rule_method": "cbf",
+      "trainable": false
+    }
+  ],
+  "reporting": {
+    "unsafe_event": "collision OR offroad",
+    "ttc": "not included in task_scenarios_v1 event definition; report unknown and do not pool as zero-risk",
+    "checkpoint_policy": "local-only; never upload model weights, replay, logs, or trajectory arrays",
+    "git_upload_policy": "commit campaign source/config and compact metric JSON only",
+    "metrics_schema": "rbflow-312d-comparison-metrics-v2",
+    "campaign_id": "rbflow_baselines_native_1m_20261009_v1",
+    "mpc_cbf_budget": "evaluation_only; no optimizer or learnable weights; same 200 TEST_ID and 40 TEST_OOD episodes per seed",
+    "comparison_scope": "same known benchmark; replace seven reused historical rows with fresh results; preserve completed corrected six-method suite"
+  },
+  "corrected_reference_metrics": "runs/rbflow_corrected_1m_20261007_v1/comparison/comparison_metrics.json",
+  "source_refs": {
+    "jax_baseline_package": "origin/feat/g29-final-24",
+    "cfm_safecfm": "origin/codex/safecfm-cfm-tests-20260923",
+    "mpc_cbf": "origin/codex/mpc-cbf-rule-baselines-20260924"
+  },
+  "rule_prediction": {
+    "backend": "independent_panda3d_bullet_vehicle",
+    "live_vehicle_parameters": true,
+    "physics_dt_s": 0.01,
+    "decision_repeat": 5,
+    "lateral_frame": "left_positive",
+    "traffic_prediction": "visible_constant_velocity",
+    "hidden_traffic_schedules": false
+  }
+}

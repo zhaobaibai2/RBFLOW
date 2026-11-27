@@ -1,0 +1,1 @@
+./run_real_rbflow_1125.sh --mode rbflow --live --max-speed 1.8 --beta 18.0 --device cuda 

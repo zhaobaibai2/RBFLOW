@@ -1,0 +1,23 @@
+{
+  "schema": "task-risk-baselines-plan-v1",
+  "mode": "online",
+  "methods": ["TD3", "TD3_LAG", "FCSRL_TD3_LAG"],
+  "seeds": [8107, 8209, 8311],
+  "manifest": "scenarios/task_scenarios_v1/cohort_20261004_integration/manifest.json",
+  "environment": {"max_steps": 1000, "observation_time_scale_steps": 400},
+  "agent": {"obs_dim": 312, "action_dim": 2, "width": 256, "latent_dim": 64,
+    "nstep": 10, "unroll": 4, "cost_limit": 0.05, "train_auxiliary_heads": false},
+  "method_overrides": {},
+  "initialization": "scratch",
+  "dataset": null,
+  "bc_updates": 0,
+  "rounds": 16,
+  "steps_per_worker": 1024,
+  "updates_per_round": 1536,
+  "batch_size": 256,
+  "replay_capacity": 200000,
+  "random_warmup_steps": 6144,
+  "milestones": [4, 8, 12, 16],
+  "dev_per_family": 5,
+  "note": "Untested pilot budget, not a tuned reproduction. Scratch prior differs from historical D warm start. Do not claim matched initialization. Native TD3 policy-update frequency is preserved."
+}

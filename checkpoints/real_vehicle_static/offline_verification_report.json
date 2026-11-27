@@ -1,0 +1,439 @@
+{
+  "static_probe": {
+    "obs_6m_ahead": {
+      "straight_hit": {
+        "F_1s": 0.0001,
+        "F_2s": 0.5317,
+        "F_3s": 1.0,
+        "F_4s_mean": 1.0,
+        "F_4s_std": 0.0,
+        "U_40": 1.0,
+        "gt_event": true,
+        "gt_step": 19,
+        "gt_reason": "collision"
+      },
+      "right_curb": {
+        "F_1s": 0.0002,
+        "F_2s": 0.9942,
+        "F_3s": 1.0,
+        "F_4s_mean": 1.0,
+        "F_4s_std": 0.0,
+        "U_40": 1.0,
+        "gt_event": true,
+        "gt_step": 19,
+        "gt_reason": "offroad_right"
+      },
+      "left_bypass": {
+        "F_1s": 0.0017,
+        "F_2s": 0.1373,
+        "F_3s": 0.822,
+        "F_4s_mean": 0.9651,
+        "F_4s_std": 0.0218,
+        "U_40": 1.0,
+        "gt_event": true,
+        "gt_step": 22,
+        "gt_reason": "collision"
+      },
+      "far_left_off": {
+        "F_1s": 0.0025,
+        "F_2s": 0.0551,
+        "F_3s": 0.3255,
+        "F_4s_mean": 0.5245,
+        "F_4s_std": 0.0534,
+        "U_40": 0.6312,
+        "gt_event": true,
+        "gt_step": 37,
+        "gt_reason": "offroad_left"
+      },
+      "hard_brake": {
+        "F_1s": 0.0033,
+        "F_2s": 0.0033,
+        "F_3s": 0.0034,
+        "F_4s_mean": 0.0064,
+        "F_4s_std": 0.003,
+        "U_40": 0.0124,
+        "gt_event": false,
+        "gt_step": 40,
+        "gt_reason": "safe"
+      },
+      "old_flow_decision": {
+        "action": [
+          -0.015,
+          0.076
+        ],
+        "lat_m": -0.06,
+        "v_mps": 2.15,
+        "U_40": 1.0,
+        "gt_reason": "collision"
+      },
+      "rbflow_decision": {
+        "action": [
+          -0.266,
+          -0.607
+        ],
+        "lat_m": -1.06,
+        "v_mps": 0.79,
+        "U_40": 0.0448,
+        "mmd_before": 0.33108,
+        "mmd_after": 0.01757,
+        "solve_ms": 576.6,
+        "gt_reason": "safe"
+      }
+    },
+    "obs_8m_ahead": {
+      "straight_hit": {
+        "F_1s": 0.0,
+        "F_2s": 0.0025,
+        "F_3s": 0.717,
+        "F_4s_mean": 0.9999,
+        "F_4s_std": 0.0001,
+        "U_40": 1.0,
+        "gt_event": true,
+        "gt_step": 27,
+        "gt_reason": "collision"
+      },
+      "right_curb": {
+        "F_1s": 0.0001,
+        "F_2s": 0.955,
+        "F_3s": 1.0,
+        "F_4s_mean": 1.0,
+        "F_4s_std": 0.0,
+        "U_40": 1.0,
+        "gt_event": true,
+        "gt_step": 19,
+        "gt_reason": "offroad_right"
+      },
+      "left_bypass": {
+        "F_1s": 0.0002,
+        "F_2s": 0.0007,
+        "F_3s": 0.039,
+        "F_4s_mean": 0.3156,
+        "F_4s_std": 0.09,
+        "U_40": 0.4956,
+        "gt_event": false,
+        "gt_step": 40,
+        "gt_reason": "safe"
+      },
+      "far_left_off": {
+        "F_1s": 0.0007,
+        "F_2s": 0.0019,
+        "F_3s": 0.0429,
+        "F_4s_mean": 0.207,
+        "F_4s_std": 0.0269,
+        "U_40": 0.2607,
+        "gt_event": true,
+        "gt_step": 37,
+        "gt_reason": "offroad_left"
+      },
+      "hard_brake": {
+        "F_1s": 0.0057,
+        "F_2s": 0.0057,
+        "F_3s": 0.0057,
+        "F_4s_mean": 0.0072,
+        "F_4s_std": 0.0026,
+        "U_40": 0.0124,
+        "gt_event": false,
+        "gt_step": 40,
+        "gt_reason": "safe"
+      },
+      "old_flow_decision": {
+        "action": [
+          0.025,
+          0.046
+        ],
+        "lat_m": 0.1,
+        "v_mps": 2.09,
+        "U_40": 1.0,
+        "gt_reason": "collision"
+      },
+      "rbflow_decision": {
+        "action": [
+          -0.35,
+          -0.38
+        ],
+        "lat_m": -1.4,
+        "v_mps": 1.24,
+        "U_40": 0.0283,
+        "mmd_before": 0.25459,
+        "mmd_after": 0.00496,
+        "solve_ms": 70.12,
+        "gt_reason": "safe"
+      }
+    },
+    "obs_10m_ahead": {
+      "straight_hit": {
+        "F_1s": 0.0,
+        "F_2s": 0.0001,
+        "F_3s": 0.0178,
+        "F_4s_mean": 0.6616,
+        "F_4s_std": 0.1463,
+        "U_40": 0.9543,
+        "gt_event": true,
+        "gt_step": 35,
+        "gt_reason": "collision"
+      },
+      "right_curb": {
+        "F_1s": 0.0,
+        "F_2s": 0.8903,
+        "F_3s": 1.0,
+        "F_4s_mean": 1.0,
+        "F_4s_std": 0.0,
+        "U_40": 1.0,
+        "gt_event": true,
+        "gt_step": 19,
+        "gt_reason": "offroad_right"
+      },
+      "left_bypass": {
+        "F_1s": 0.0002,
+        "F_2s": 0.0002,
+        "F_3s": 0.0036,
+        "F_4s_mean": 0.1071,
+        "F_4s_std": 0.0423,
+        "U_40": 0.1917,
+        "gt_event": false,
+        "gt_step": 40,
+        "gt_reason": "safe"
+      },
+      "far_left_off": {
+        "F_1s": 0.0005,
+        "F_2s": 0.0006,
+        "F_3s": 0.0175,
+        "F_4s_mean": 0.1797,
+        "F_4s_std": 0.0537,
+        "U_40": 0.2871,
+        "gt_event": true,
+        "gt_step": 37,
+        "gt_reason": "offroad_left"
+      },
+      "hard_brake": {
+        "F_1s": 0.0061,
+        "F_2s": 0.0061,
+        "F_3s": 0.0062,
+        "F_4s_mean": 0.0074,
+        "F_4s_std": 0.0024,
+        "U_40": 0.0122,
+        "gt_event": false,
+        "gt_step": 40,
+        "gt_reason": "safe"
+      },
+      "old_flow_decision": {
+        "action": [
+          0.026,
+          0.049
+        ],
+        "lat_m": 0.1,
+        "v_mps": 2.1,
+        "U_40": 0.2621,
+        "gt_reason": "safe"
+      },
+      "rbflow_decision": {
+        "action": [
+          -0.36,
+          -0.125
+        ],
+        "lat_m": -1.44,
+        "v_mps": 1.75,
+        "U_40": 0.0268,
+        "mmd_before": 0.21262,
+        "mmd_after": 0.00674,
+        "solve_ms": 73.81,
+        "gt_reason": "safe"
+      }
+    },
+    "obs_14m_ahead": {
+      "straight_hit": {
+        "F_1s": 0.0002,
+        "F_2s": 0.0002,
+        "F_3s": 0.0004,
+        "F_4s_mean": 0.0258,
+        "F_4s_std": 0.0068,
+        "U_40": 0.0394,
+        "gt_event": false,
+        "gt_step": 40,
+        "gt_reason": "safe"
+      },
+      "right_curb": {
+        "F_1s": 0.0001,
+        "F_2s": 0.8676,
+        "F_3s": 1.0,
+        "F_4s_mean": 1.0,
+        "F_4s_std": 0.0,
+        "U_40": 1.0,
+        "gt_event": true,
+        "gt_step": 19,
+        "gt_reason": "offroad_right"
+      },
+      "left_bypass": {
+        "F_1s": 0.0012,
+        "F_2s": 0.0012,
+        "F_3s": 0.0015,
+        "F_4s_mean": 0.0223,
+        "F_4s_std": 0.0094,
+        "U_40": 0.0411,
+        "gt_event": false,
+        "gt_step": 40,
+        "gt_reason": "safe"
+      },
+      "far_left_off": {
+        "F_1s": 0.0012,
+        "F_2s": 0.0012,
+        "F_3s": 0.0129,
+        "F_4s_mean": 0.2017,
+        "F_4s_std": 0.0589,
+        "U_40": 0.3195,
+        "gt_event": true,
+        "gt_step": 37,
+        "gt_reason": "offroad_left"
+      },
+      "hard_brake": {
+        "F_1s": 0.008,
+        "F_2s": 0.008,
+        "F_3s": 0.008,
+        "F_4s_mean": 0.009,
+        "F_4s_std": 0.0027,
+        "U_40": 0.0143,
+        "gt_event": false,
+        "gt_step": 40,
+        "gt_reason": "safe"
+      },
+      "old_flow_decision": {
+        "action": [
+          0.044,
+          0.088
+        ],
+        "lat_m": 0.18,
+        "v_mps": 2.18,
+        "U_40": 0.0252,
+        "gt_reason": "safe"
+      },
+      "rbflow_decision": {
+        "action": [
+          -0.243,
+          0.196
+        ],
+        "lat_m": -0.97,
+        "v_mps": 2.39,
+        "U_40": 0.0148,
+        "mmd_before": 0.1628,
+        "mmd_after": 0.00475,
+        "solve_ms": 69.59,
+        "gt_reason": "safe"
+      }
+    },
+    "clear_road": {
+      "straight_hit": {
+        "F_1s": 0.0003,
+        "F_2s": 0.0003,
+        "F_3s": 0.0004,
+        "F_4s_mean": 0.0026,
+        "F_4s_std": 0.0005,
+        "U_40": 0.0037,
+        "gt_event": false,
+        "gt_step": 40,
+        "gt_reason": "safe"
+      },
+      "right_curb": {
+        "F_1s": 0.0001,
+        "F_2s": 0.8353,
+        "F_3s": 1.0,
+        "F_4s_mean": 1.0,
+        "F_4s_std": 0.0,
+        "U_40": 1.0,
+        "gt_event": true,
+        "gt_step": 19,
+        "gt_reason": "offroad_right"
+      },
+      "left_bypass": {
+        "F_1s": 0.0005,
+        "F_2s": 0.0005,
+        "F_3s": 0.001,
+        "F_4s_mean": 0.0116,
+        "F_4s_std": 0.003,
+        "U_40": 0.0176,
+        "gt_event": false,
+        "gt_step": 40,
+        "gt_reason": "safe"
+      },
+      "far_left_off": {
+        "F_1s": 0.0005,
+        "F_2s": 0.0005,
+        "F_3s": 0.0333,
+        "F_4s_mean": 0.2509,
+        "F_4s_std": 0.0588,
+        "U_40": 0.3685,
+        "gt_event": true,
+        "gt_step": 37,
+        "gt_reason": "offroad_left"
+      },
+      "hard_brake": {
+        "F_1s": 0.0075,
+        "F_2s": 0.0075,
+        "F_3s": 0.0075,
+        "F_4s_mean": 0.0086,
+        "F_4s_std": 0.001,
+        "U_40": 0.0105,
+        "gt_event": false,
+        "gt_step": 40,
+        "gt_reason": "safe"
+      },
+      "old_flow_decision": {
+        "action": [
+          0.015,
+          0.102
+        ],
+        "lat_m": 0.06,
+        "v_mps": 2.2,
+        "U_40": 0.0047,
+        "gt_reason": "safe"
+      },
+      "rbflow_decision": {
+        "action": [
+          -0.147,
+          0.648
+        ],
+        "lat_m": -0.59,
+        "v_mps": 3.3,
+        "U_40": 0.002,
+        "mmd_before": 0.16289,
+        "mmd_after": 0.03367,
+        "solve_ms": 67.63,
+        "gt_reason": "safe"
+      }
+    }
+  },
+  "heldout_real_1115": {
+    "episodes": [
+      "demos/R1/episode_0021",
+      "demos/R1/episode_0022",
+      "demos/R1/episode_0023",
+      "demos/R1/episode_0024",
+      "demos/R1/episode_0025",
+      "demos/R1/episode_0026",
+      "evaluation/R1/episode_0008",
+      "evaluation/R1/episode_0009",
+      "evaluation/R1/episode_0010",
+      "online/R2/episode_0005",
+      "online/R4/episode_0004"
+    ],
+    "risk_eval_pairs": 4616,
+    "auroc_mean": 0.996,
+    "auroc_u": 0.991,
+    "brier": 0.0232,
+    "ece": 0.0271,
+    "mean_risk_true_event": 0.9378,
+    "mean_risk_safe": 0.0537,
+    "conflict_frames": 120,
+    "old_flow_unsafe_pct": 86.67,
+    "rbflow_unsafe_pct": 7.5,
+    "old_flow_mean_U40": 0.853,
+    "rbflow_mean_U40": 0.1692,
+    "mmd_before": 0.35397,
+    "mmd_after": 0.02013,
+    "cpu_solve_ms_mean": 69.99,
+    "cpu_solve_ms_p95": 77.2,
+    "clear_road_frames": 60,
+    "clear_road_mean_abs_lat_m": 0.603,
+    "clear_road_mean_U40": 0.0037,
+    "fusion_jsonl_frames_verified": 40
+  }
+}

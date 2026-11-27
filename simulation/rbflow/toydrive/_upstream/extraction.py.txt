@@ -1,0 +1,222 @@
+"""Constrained endpoint extraction; original p-star remains the only fit target.
+
+The global motion reference is the actor BEFORE the outer round, never the last
+accepted inner iterate. Geometric projection is a diagnostic lower bound only.
+No simulator outcomes, validation states, Q or Risk enter the fit acceptance test.
+"""
+from dataclasses import dataclass, replace
+from functools import partial
+from bridge import a, c, e, k, m, np, jax, jnp
+
+
+@dataclass(frozen=True)
+class Recipe:
+    mode: str = 'full'
+    optimizer: str = 'stepwise'
+    reset_adam: bool = False
+    raw_multiplier: int = 1
+    dose: int = 1
+    calibrate_risk: bool = False
+    risk_guard: bool = False
+
+
+RECIPES = {
+    'control': Recipe(optimizer='legacy'),
+    'stepwise': Recipe(),
+    'stepwise_recover': Recipe(optimizer='recover'),
+    'calibrated_recover': Recipe(optimizer='recover',calibrate_risk=True),
+    'risk_guard_recover': Recipe(optimizer='recover',risk_guard=True),
+    'calibrated_guard_recover': Recipe(optimizer='recover',calibrate_risk=True,risk_guard=True),
+    'stepwise_reset': Recipe(reset_adam=True),
+    'stepwise_dose3': Recipe(dose=3),
+    'raw4': Recipe(optimizer='legacy', raw_multiplier=4),
+    'stepwise_raw4': Recipe(reset_adam=True, raw_multiplier=4),
+    'direct': Recipe(mode='direct_score', optimizer='legacy'),
+    'no_risk': Recipe(mode='no_risk', reset_adam=True),
+    'frozen_risk': Recipe(mode='frozen_risk', reset_adam=True),
+    'frozen_target': Recipe(mode='frozen_target', reset_adam=True),
+    'no_reshape': Recipe(mode='no_reshape', optimizer='legacy'),
+}
+
+
+def geometry(reference, target, limit):
+    """Exact minimum endpoint MSE in independent per-parent Euclidean balls.
+
+    Not a shared-network optimum, not an executable policy, not an interpolated
+    training target. The original target is never overwritten.
+    """
+    ref, dst = m.finite(reference), m.finite(target)
+    if ref.shape != dst.shape or ref.ndim != 3 or min(ref.shape) < 1:
+        raise ValueError('Nonempty equal [parent,particle,action] endpoints required')
+    if not np.isfinite(limit) or limit <= 0:
+        raise ValueError('Positive finite motion radius required')
+    delta = dst.astype(np.float64)-ref
+    distance = np.sqrt(np.square(delta).sum(-1).mean(-1))
+    fraction = np.minimum(1., limit/np.maximum(distance, 1e-30))
+    projected = ref+fraction[:, None, None]*delta
+    return projected, dict(target_parent_rms=distance.tolist(),
+        projection_fraction=fraction.tolist(),
+        mse_before=float(np.square(distance).mean()),
+        mse_lower_bound=float(np.square(np.maximum(distance-limit, 0.)).mean()),
+        beyond_radius_fraction=float((distance>limit).mean()),
+        radius=float(limit), scope='endpoint-space lower bound, not network/policy optimum')
+
+
+def make_target(state, batch, cfg, round_index, recipe):
+    base = a.build_target(state, batch, cfg, mode=recipe.mode, round_index=round_index)
+    return extend_target(state, base, cfg, recipe.raw_multiplier)
+
+
+def extend_target(state, base, cfg, multiplier):
+    """Nested extra IID Raw particles; no uniform proposal or privileged action."""
+    if type(multiplier) is not int or multiplier < 1:
+        raise ValueError('Positive integer particle multiplier required')
+    if multiplier == 1:
+        return base
+    if base.mode not in ('full', 'no_risk'):
+        raise ValueError('Coverage intervention only supports current full/no_risk targets')
+    base.verify(state, cfg, mode=base.mode, round_index=base.round_index)
+    b = base.arrays
+    n, count, _ = b['noise'].shape
+    extra = jax.random.normal(k.key_for(cfg.seed, 81001, base.round_index),
+                              (n, count*(multiplier-1), 2))
+    noise = np.concatenate((b['noise'], np.asarray(extra)), axis=1)
+    # Preserve the original candidate prefix exactly, not shape-dependent RNG.
+    actions = np.concatenate((b['old_actions'], k.endpoints(state['actor'], b['x'],
+                            extra, cfg, cfg.batch_parents)), axis=1)
+    pred = k.predict(state, b['x'], actions[:, count:], cfg, cfg.batch_parents)
+    q = np.concatenate((b['q'], pred[..., 0]), axis=1)
+    priority = np.concatenate((b['risk_priority'], pred[..., 1]+pred[..., 2]), axis=1)
+    terminal = pred[..., 3]+pred[..., 5]
+    values = dict(b, noise=noise, old_actions=actions, q=q, risk_priority=priority,
+        u=np.concatenate((b['u'], terminal), 1),
+        mean=np.concatenate((b['mean'], pred[..., 3]), 1),
+        std=np.concatenate((b['std'], pred[..., 5]/cfg.kappa), 1))
+    effective = 'no_risk' if base.mode == 'no_risk' else 'full'
+    prob = c.pstar(q, priority, cfg, effective)
+    rng = np.random.default_rng(cfg.seed+base.round_index*991)
+    indices, permutations, targets = [], [], []
+    total = actions.shape[1]
+    for i in range(n):
+        ids = np.searchsorted(np.cumsum(prob[i]),
+            (np.arange(total)+rng.random())/total).clip(0, total-1)
+        ends = actions[i, ids]
+        perm = c.linear_sum_assignment(np.square(actions[i,:,None]-ends[None]).sum(-1))[1]
+        indices.append(ids); permutations.append(perm); targets.append(ends[perm])
+    values.update(p=prob, indices=np.asarray(indices), permutations=np.asarray(permutations),
+                  target=np.asarray(targets))
+    return replace(base, arrays=values, array_hash=c.digest(values))
+
+
+@partial(jax.jit, static_argnames=('cfg',))
+def gradient(actor, bank, cfg):
+    return jax.value_and_grad(c.actor_loss)(actor, bank, cfg)
+
+
+@jax.jit
+def adam_proposal(actor, grad, opt, lr):
+    return c.adam(actor, grad, opt, lr)
+
+
+def fit_stepwise(state, target, cfg, round_index, *, reset_adam=False,
+                 gradient_budget=None, max_steps=None, line_trials=8):
+    """Minibatch Adam direction, full training-bank descent and GLOBAL radius.
+
+    Backtracking reuses a gradient/direction. Rejected candidates never commit
+    Adam/key state. Work includes rejected forward probes and full-bank checks;
+    a gradient endpoint budget alone is NOT equal wall-clock/FLOP budgeting.
+    """
+    target.verify(state, cfg, mode=target.mode, round_index=round_index)
+    if target.mode == 'direct_score':
+        raise ValueError('Endpoint optimizer is not the direct-score control')
+    bank = {name:jnp.asarray(target.arrays[name]) for name in ('x','noise','target')}
+    particles = bank['noise'].shape[1]
+    unit = cfg.batch_parents*particles
+    gradient_budget = cfg.actor_steps*8*unit if gradient_budget is None else gradient_budget
+    max_steps = cfg.actor_steps if max_steps is None else max_steps
+    if (type(reset_adam) is not bool or type(gradient_budget) is not int or gradient_budget<0 or
+        type(max_steps) is not int or max_steps<1 or type(line_trials) is not int or line_trials<1):
+        raise ValueError('Invalid registered extraction budget')
+    limit = a.guard.limit_for_round(round_index)
+    def ends(actor):
+        return k.endpoints(actor, bank['x'], bank['noise'], cfg, cfg.batch_parents)
+    ref = ends(state['actor'])
+    _, geom = geometry(ref, bank['target'], limit)
+    loss = geom['mse_before']
+    frozen = c.digest((state['risk'],state['q'],state['prior'],state['risk_opt'],state['q_opt'],state.get('risk_calibration',0.)))
+    start_hash = c.digest(state)
+    cost = dict(gradient_calls=0, gradient_endpoints=0, check_forward_endpoints=int(ref.shape[0]*particles),
+                adam_proposals=0, accepted_steps=0)
+    rows, steps = [], []
+    current = state
+    stop = 'work_budget'
+    if np.array_equal(ref, np.asarray(bank['target'])):
+        stop = 'exact_self_target'
+    else:
+        opt = c.adam_init(state['actor']) if reset_adam else state['actor_opt']
+        for step in range(min(max_steps, gradient_budget//unit)):
+            key, sample = jax.random.split(current['key'])
+            ids = jax.random.randint(sample, (cfg.batch_parents,), 0, len(bank['x']))
+            mini = jax.tree.map(lambda value:value[ids], bank)
+            mini_loss, grad = gradient(current['actor'], mini, cfg)
+            a.finite((mini_loss,grad))
+            cost['gradient_calls'] += 1; cost['gradient_endpoints'] += unit
+            accepted = False
+            scale = 1. if cfg.actor_decay == 0 else cfg.actor_decay/(cfg.actor_decay+round_index)
+            for trial in range(line_trials):
+                lr = cfg.actor_lr*scale/(2**trial)
+                actor, proposal_opt, norm = adam_proposal(current['actor'], grad, opt, lr)
+                ac = ends(actor)
+                new_loss = float(np.square(ac.astype(np.float64)-np.asarray(bank['target'])).sum(-1).mean())
+                motion, global_rms = a.guard.endpoint_motion(ref, ac)
+                cost['adam_proposals'] += 1
+                cost['check_forward_endpoints'] += len(ref)*particles
+                accepted = bool(np.isfinite(new_loss) and motion <= limit and
+                                new_loss < loss-max(1e-12, abs(loss)*1e-8))
+                rows.append(dict(step=step, trial=trial, lr=float(lr), loss_before=loss,
+                    loss_after=new_loss, max_parent_rms=motion, global_rms=global_rms,
+                    accepted=accepted, actor_hash=c.digest(actor)))
+                if accepted:
+                    current = dict(current, actor=actor, actor_opt=proposal_opt, key=key)
+                    opt = proposal_opt; loss = new_loss
+                    steps.append([float(mini_loss), float(norm)])
+                    cost['accepted_steps'] += 1
+                    break
+            if not accepted:
+                stop = 'no_acceptable_descent_within_global_radius'
+                break
+        else:
+            if cost['gradient_calls'] >= max_steps:
+                stop = 'step_cap'
+    if c.digest(state) != start_hash or frozen != c.digest((current['risk'],current['q'],
+            current['prior'],current['risk_opt'],current['q_opt'],current.get('risk_calibration',0.))):
+        raise AssertionError('Extraction changed its input or frozen evaluator state')
+    result = dict(rule='stepwise-global-radius-original-endpoint-mse-v1',
+        reset_adam_requested=reset_adam, reset_adam_applied=bool(reset_adam and steps),
+        reference_actor=c.digest(state['actor']), target_hash=target.array_hash,
+        limit=limit, work_budget=gradient_budget, costs=cost, geometry=geom,
+        loss_after=loss, stop_reason=stop, trials=rows)
+    return current, np.asarray(steps, dtype=np.float32).reshape(-1,2), result
+
+
+def fit(state, target, cfg, r, recipe, *, gradient_budget=None):
+    if recipe.optimizer == 'recover':
+        from recovery import fit_recover
+        return fit_recover(state, target, cfg, r, gradient_budget=gradient_budget,
+                           max_steps=cfg.actor_steps*recipe.dose,
+                           risk_guard=recipe.risk_guard)
+    if recipe.optimizer == 'stepwise':
+        return fit_stepwise(state, target, cfg, r, reset_adam=recipe.reset_adam,
+                            gradient_budget=gradient_budget, max_steps=cfg.actor_steps*recipe.dose)
+    new, logs, _, trace = a.fit_policy(state, target, cfg, mode=recipe.mode,
+                                     round_index=r, return_trace=True)
+    trials = trace.pop('trial_logs')
+    count = target.arrays['noise'].shape[1]
+    costs = dict(gradient_calls=trace['attempted_gradient_updates'],
+        gradient_endpoints=trace['attempted_gradient_updates']*cfg.batch_parents*count,
+        check_forward_endpoints=(1+2*len(trials))*len(target.arrays['x'])*count,
+        adam_proposals=trace['attempted_gradient_updates'], accepted_steps=len(logs))
+    return new, np.asarray(logs), dict(rule='archived-whole-round-backtracking', costs=costs,
+        reference_actor=c.digest(state['actor']), target_hash=target.array_hash,
+        trace=trace, trial_logs=[v.tolist() for v in trials],
+        gradient_budget_applied=False, note='Legacy work is measured, never labelled a matched FLOP budget')

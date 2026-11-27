@@ -1,0 +1,148 @@
+"""Parent-held-out additive hazard calibration for the toy Risk ensemble.
+
+The split is at the parent level: every action branch from a held-out state is
+kept out of Risk fitting. Q still sees the complete batch. A single scalar
+logit correction is fitted on the held-out first-event/survival labels, with a
+fixed Gaussian shrinkage prior and fixed search bounds. This is calibration,
+not an event-based actor acceptance test.
+"""
+from bridge import a, c, np, jnp
+
+CALIBRATION_FRACTION = .20
+INTERCEPT_PRIOR_STD = .75
+INTERCEPT_LIMIT = 2.0
+BISECTION_STEPS = 80
+
+
+def parent_split(n, seed, round_index, fraction=CALIBRATION_FRACTION):
+    if type(n) is not int or n < 5 or type(seed) is not int or seed < 0:
+        raise ValueError('At least five parents and a nonnegative seed are required')
+    if type(round_index) is not int or round_index < 0 or not 0 < fraction < .5:
+        raise ValueError('Invalid calibration split')
+    held_count = max(2, int(round(n*fraction)))
+    held_count = min(held_count, n-2)
+    rng = np.random.default_rng(np.random.SeedSequence([seed, 0x5249534B, round_index]))
+    order = rng.permutation(n)
+    held = np.sort(order[:held_count]).astype(np.int32)
+    fit = np.sort(order[held_count:]).astype(np.int32)
+    return fit, held
+
+
+def split_batch(batch, cfg):
+    """Return the complete-Q batch plus separate parent-grouped Risk/calibration rows."""
+    data = batch.arrays
+    fit_ids, held_ids = parent_split(len(data['x']), cfg.seed, batch.round_index)
+    fit = {key:value[fit_ids] for key,value in data.items()}
+    held = {key:value[held_ids] for key,value in data.items()}
+    receipt = dict(
+        split_rule='deterministic-parent-grouped-80-20-v1',
+        fit_parent_indices=fit_ids.tolist(), calibration_parent_indices=held_ids.tolist(),
+        fit_parent_count=len(fit_ids), calibration_parent_count=len(held_ids),
+        split_sha256=c.digest(dict(fit=fit_ids,calibration=held_ids)),
+        risk_fit_labels_sha256=c.digest(fit), calibration_labels_sha256=c.digest(held),
+        q_uses_full_batch=True,
+    )
+    return fit, held, receipt
+
+
+def _hazard_arrays(state, data, cfg):
+    x = np.asarray(data['x'])
+    actions = np.asarray(data['actions'])
+    xx = np.broadcast_to(x[:,None,:], actions.shape[:-1]+(x.shape[-1],))
+    logits = np.asarray(a.supported_logits(
+        state['risk'],state['prior'],jnp.asarray(xx),jnp.asarray(actions),cfg,
+        state.get('risk_calibration',0.)))
+    bins = np.arange(1,cfg.horizon+1,dtype=np.int32)
+    support = np.asarray(a.remaining_steps(jnp.asarray(x),cfg))[:,None,None]
+    event = np.asarray(data['has_event'],dtype=bool)
+    event_time = np.asarray(data['event_time'])
+    observed = np.asarray(data['observed'])
+    active = bins[None,None,:] <= support
+    survive_through = np.where(event,event_time-1,observed)
+    survived = active & (bins[None,None,:] <= survive_through[...,None])
+    event_bin = active & event[...,None] & (bins[None,None,:] == event_time[...,None])
+    mask = survived | event_bin
+    labels = np.broadcast_to(event_bin[...,None,:],logits.shape).astype(np.float64)
+    head_weights = np.asarray(data['weights'],dtype=np.float64)
+    weights = np.broadcast_to(head_weights[:,None,:,None],logits.shape)
+    weights = np.where(mask[...,None,:],weights,0.)
+    if logits.shape != labels.shape or not np.isfinite(logits).all() or not np.isfinite(weights).all():
+        raise ValueError('Invalid held-out hazard predictions or labels')
+    if np.any(weights<0) or not mask.any():
+        raise ValueError('Calibration split has no observed hazard support')
+    return np.asarray(logits,dtype=np.float64),labels,mask,weights
+
+
+def _sigmoid(z):
+    z=np.clip(z,-60.,60.)
+    return 1./(1.+np.exp(-z))
+
+
+def _parent_metrics(logits, labels, mask, weights, delta):
+    z=logits+delta
+    bce=np.logaddexp(0.,z)-labels*z
+    active_weights=weights*mask[...,None,:]
+    denominator=active_weights.sum((1,2,3))
+    valid=denominator>0
+    parent_loss=(active_weights*bce).sum((1,2,3))[valid]/denominator[valid]
+    parent_prediction=(active_weights*_sigmoid(z)).sum((1,2,3))[valid]/denominator[valid]
+    parent_observed=(active_weights*labels).sum((1,2,3))[valid]/denominator[valid]
+    return dict(nll=float(parent_loss.mean()),
+        predicted_hazard=float(parent_prediction.mean()),
+        observed_hazard=float(parent_observed.mean()),
+        parents=int(valid.sum()),weighted_hazard_rows=float(denominator.sum()))
+
+
+def _gradient(logits, labels, mask, weights, delta, parent_count):
+    active_weights=weights*mask[...,None,:]
+    denominator=active_weights.sum((1,2,3))
+    valid=denominator>0
+    residual=active_weights*(_sigmoid(logits+delta)-labels)
+    parent_gradient=residual.sum((1,2,3))[valid]/denominator[valid]
+    shrinkage=delta/(max(parent_count,1)*INTERCEPT_PRIOR_STD**2)
+    return float(parent_gradient.mean()+shrinkage)
+
+
+def calibrate_heldout(state, heldout, cfg):
+    """Fit a bounded held-out logit correction and return a new immutable state."""
+    logits,labels,mask,weights=_hazard_arrays(state,heldout,cfg)
+    before=float(np.asarray(state.get('risk_calibration',0.)))
+    parent_count=int((weights*mask[...,None,:]).sum((1,2,3)).__gt__(0).sum())
+    if parent_count<2:
+        raise ValueError('Need at least two informative held-out parents')
+    lo,hi=-INTERCEPT_LIMIT,INTERCEPT_LIMIT
+    gl=_gradient(logits,labels,mask,weights,lo,parent_count)
+    gh=_gradient(logits,labels,mask,weights,hi,parent_count)
+    if gl>=0:
+        delta=lo
+    elif gh<=0:
+        delta=hi
+    else:
+        for _ in range(BISECTION_STEPS):
+            mid=(lo+hi)/2
+            if _gradient(logits,labels,mask,weights,mid,parent_count)<0:
+                lo=mid
+            else:
+                hi=mid
+        delta=(lo+hi)/2
+    after=before+delta
+    metrics_before=_parent_metrics(logits,labels,mask,weights,0.)
+    metrics_after=_parent_metrics(logits,labels,mask,weights,delta)
+    if metrics_after['nll']>metrics_before['nll']+1e-10:
+        raise AssertionError('Held-out calibrated hazard NLL increased')
+    current=jnp.asarray(state.get('risk_calibration',0.),dtype=jnp.float32)
+    updated=dict(state,risk_calibration=jnp.asarray(after,dtype=current.dtype))
+    report=dict(rule='parent-heldout-single-hazard-intercept-v1',
+        bias_before=before,bias_delta=float(delta),bias_after=float(after),
+        intercept_limit=INTERCEPT_LIMIT,intercept_prior_std=INTERCEPT_PRIOR_STD,
+        bisection_steps=BISECTION_STEPS,heldout=metrics_after,
+        uncalibrated=metrics_before,
+        nll_improvement=float(metrics_before['nll']-metrics_after['nll']),
+        interpretation='In-sample calibration-set fit diagnostic; efficacy is judged on the separately registered episode evaluation.')
+    return updated,report
+
+
+def calibrate_round(state,batch,cfg):
+    fit,held,receipt=split_batch(batch,cfg)
+    updated,calibration=calibrate_heldout(state,held,cfg)
+    return updated,dict(**receipt,calibration=calibration)

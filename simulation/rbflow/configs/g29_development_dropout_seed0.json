@@ -1,0 +1,5 @@
+{
+  "schema": "rbflow-v5.1",
+  "seed": 0,
+  "foundation_action_history_dropout": 0.5
+}

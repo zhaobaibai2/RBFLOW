@@ -1,0 +1,67 @@
+{
+  "num_conflict_states": 12,
+  "independent_samples_per_state": 4096,
+  "candidate_layer": {
+    "Uniform": {
+      "pred_risk": 0.751,
+      "emp_haz": 0.7669,
+      "low_q_mass": 0.375,
+      "q_util": 1.0879
+    },
+    "Q-only": {
+      "pred_risk": 0.959,
+      "emp_haz": 0.9613,
+      "low_q_mass": 0.187,
+      "q_util": 2.6615
+    },
+    "Risk-Action Mismatch": {
+      "pred_risk": 0.9706,
+      "emp_haz": 0.9743,
+      "low_q_mass": 0.1808,
+      "q_util": 2.6659
+    },
+    "RBFlow": {
+      "pred_risk": 0.0431,
+      "emp_haz": 0.046,
+      "low_q_mass": 0.9261,
+      "q_util": -0.631
+    }
+  },
+  "generated_layer": {
+    "Old Flow": {
+      "sw1": 0.5817,
+      "mmd2": 0.4472,
+      "emp_haz": 0.8249,
+      "pred_risk": 0.7959
+    },
+    "Weighted-CFM": {
+      "sw1": 0.2155,
+      "mmd2": 0.1175,
+      "emp_haz": 0.1126,
+      "pred_risk": 0.084
+    },
+    "RBFlow (Endpoint-MMD)": {
+      "sw1": 0.1527,
+      "mmd2": 0.0488,
+      "emp_haz": 0.0544,
+      "pred_risk": 0.0518
+    }
+  },
+  "closed_loop": {
+    "old_flow": {
+      "frames": 63,
+      "min_clearance_m": 0.91,
+      "max_risk_U40": 1.0,
+      "mean_risk_U40": 0.6458,
+      "takeover_or_collision": true
+    },
+    "rbflow": {
+      "frames": 135,
+      "min_clearance_m": 3.325,
+      "max_risk_U40": 0.0584,
+      "mean_risk_U40": 0.025,
+      "mean_solve_ms": 78.28,
+      "takeover_or_collision": false
+    }
+  }
+}

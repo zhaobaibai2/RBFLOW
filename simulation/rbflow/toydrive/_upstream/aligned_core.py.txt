@@ -1,0 +1,440 @@
+"""Toy-only V7 closure: immutable continuation labels and explicit control arms.
+
+The archived task, Flow, Q and endpoint optimizer remain pinned. Risk likelihood
+and every Risk readout now share exact finite-terminal support. This is known
+termination, NOT administrative truncation or an oracle event label. U_h remains
+mean(F_h)+2*std(F_h); p-star and the risk utility remain unchanged. No shield,
+second actor, external controller or new prediction network is introduced.
+"""
+from __future__ import annotations
+from dataclasses import asdict, dataclass
+from functools import partial
+from pathlib import Path
+import hashlib
+import importlib.util
+import json
+import sys
+import numpy as np
+import jax
+import jax.numpy as jnp
+import aligned_actor_guard as guard
+
+ROOT = Path(__file__).resolve().parent
+CORE = ROOT / 'engine/core.py'
+CORE_BLOB = 'f36d807069604b1df09a87ce3331c9e99a0f60e9'
+b = CORE.read_bytes()
+if hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest() != CORE_BLOB:
+    raise RuntimeError('Archived Toy kernel drift; do not silently change the task')
+spec = importlib.util.spec_from_file_location('rbflow_archived_toy_core', CORE)
+c = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = c
+spec.loader.exec_module(c)
+MODES = ('full', 'no_reshape', 'frozen_target', 'direct_score', 'no_risk', 'frozen_risk')
+RISK_CONTRAST_WEIGHT = 25.0
+RISK_LR_DECAY_ROUNDS = 12.0
+
+
+def cfg_hash(cfg):
+    return hashlib.sha256(json.dumps(asdict(cfg), sort_keys=True).encode()).hexdigest()
+
+
+def initialize(cfg):
+    """Initialize the archived Toy plus intervention-local Risk calibration state."""
+    state=c.initialize(cfg)
+    return dict(state,risk_calibration=jnp.asarray(0.,dtype=jnp.float32))
+
+
+def finite(tree):
+    if not all(np.isfinite(np.asarray(a)).all() for a in jax.tree.leaves(tree)):
+        raise FloatingPointError('Nonfinite numerical transaction')
+
+
+@dataclass(frozen=True)
+class Batch:
+    arrays: dict
+    actor_hash: str
+    config_hash: str
+    array_hash: str
+    round_index: int
+    role: str
+
+    def verify(self, state, cfg, *, role='train', round_index=None):
+        if type(self.round_index) is not int or self.round_index < 0:
+            raise ValueError('Explicit nonnegative batch round required')
+        if round_index is not None and (type(round_index) is not int or
+                                       round_index != self.round_index):
+            raise ValueError('Labels belong to another training round')
+        if role not in ('train', 'diagnostic'):
+            raise ValueError('Unknown data role')
+        if self.role != role or self.actor_hash != c.digest(state['actor']):
+            raise ValueError('Wrong split or stale Raw continuation labels')
+        if self.config_hash != cfg_hash(cfg) or self.array_hash != c.digest(self.arrays):
+            raise ValueError('Changed label contents/configuration')
+        finite(self.arrays)
+
+
+def collect(state, cfg, round_index, *, role='train'):
+    if role not in ('train', 'diagnostic') or type(round_index) is not int or round_index < 0:
+        raise ValueError('Explicit nonnegative training round and role required')
+    index = round_index if role == 'train' else 10000+round_index
+    data, _, _ = c.collect(state, cfg, index)
+    # The archived kernel uses H as the no-event sentinel even in short tails.
+    # Persist actual exposure, without changing rewards, events, RNG or the task.
+    support = remaining_steps(data['x'], cfg)[:, None]
+    data = dict(data, observed=jnp.minimum(data['observed'], support))
+    validate_survival_batch(data, cfg)
+    validate_contrast_batch(data, cfg)
+    return Batch(data, c.digest(state['actor']), cfg_hash(cfg), c.digest(data), round_index, role)
+
+
+def fit_evaluators(state, batch, cfg, *, mode, q_contrast=False, round_index=None,
+                   risk_data=None):
+    if mode not in MODES or type(q_contrast) is not bool:
+        raise ValueError('Unknown arm or unregistered Q objective')
+    batch.verify(state, cfg, round_index=round_index)
+    if type(batch.round_index) is not int or batch.round_index < 0:
+        raise ValueError('Explicit nonnegative risk learning round required')
+    frozen = c.digest((state['actor'], state['actor_opt'], state['prior']))
+    learn_risk = mode != 'frozen_risk' or batch.round_index == 0
+    validate_survival_batch(batch.arrays, cfg)
+    validate_contrast_batch(batch.arrays, cfg)
+    if risk_data is not None:
+        validate_survival_batch(risk_data, cfg)
+        validate_contrast_batch(risk_data, cfg)
+    new, logs = fit_supported_critics(state, batch.arrays, cfg,
+                                      train_risk=learn_risk, contrast=q_contrast,
+                                      risk_scale=risk_learning_scale(batch.round_index),
+                                      risk_data=risk_data)
+    finite((new, logs))
+    if c.digest((new['actor'], new['actor_opt'], new['prior'])) != frozen:
+        raise AssertionError('Critic fit changed actor, actor Adam or randomized prior')
+    if not learn_risk and c.digest((new['risk'], new['risk_opt'])) != c.digest((state['risk'], state['risk_opt'])):
+        raise AssertionError('Frozen Risk parameters/Adam changed')
+    return new, logs, learn_risk
+
+
+def risk_learning_scale(round_index):
+    if type(round_index) is not int or round_index < 0:
+        raise ValueError('Explicit nonnegative risk learning round required')
+    return RISK_LR_DECAY_ROUNDS/(RISK_LR_DECAY_ROUNDS+round_index)
+
+
+def remaining_steps(x, cfg):
+    """The Toy's true finite terminal time; never infer safety from truncation."""
+    return jnp.clip(cfg.episode_steps-jnp.rint(x[..., 5]*cfg.episode_steps).astype(jnp.int32),
+                    0, cfg.horizon)
+
+
+def validate_survival_batch(batch, cfg):
+    """Validate the supervised branch bank before JAX can silently broadcast it.
+
+    Legacy no-event exposure H is accepted; the likelihood still masks the true
+    terminal support. Newly collected banks persist the actual exposure length.
+    Administrative censoring is not relabelled as safe completion.
+    """
+    required = {'x', 'actions', 'returns', 'has_event', 'event_time', 'observed', 'weights'}
+    if not isinstance(batch, dict) or not required.issubset(batch):
+        raise ValueError('Missing supervised branch fields')
+    arrays = {k:np.asarray(batch[k]) for k in required}
+    for name, value in arrays.items():
+        if value.dtype.kind not in 'biuf' or not np.isfinite(value).all():
+            raise ValueError('Nonfinite or nonnumeric branch field: '+name)
+    x, actions, weights = (arrays[k] for k in ('x', 'actions', 'weights'))
+    if x.ndim != 2 or x.shape[-1] != 6 or not len(x):
+        raise ValueError('Expected nonempty [parent,6] states')
+    if actions.ndim != 3 or actions.shape[0] != len(x) or actions.shape[1] < 2 or actions.shape[2] != 2:
+        raise ValueError('Expected [parent,first_action,2] actions')
+    shape = actions.shape[:2]
+    if any(arrays[k].shape != shape for k in ('returns', 'has_event', 'event_time', 'observed')):
+        raise ValueError('Invalid survival label shapes/types')
+    if weights.shape != (len(x), cfg.heads) or np.any(weights < 0):
+        raise ValueError('Nonnegative parent bootstrap weights required for every head')
+    if np.any(np.abs(actions) > 1):
+        raise ValueError('First action outside the executed action space')
+    age = x[:, 5]*cfg.episode_steps
+    if np.any(x[:, 5] < 0) or np.any(x[:, 5] > 1) or not np.allclose(age, np.rint(age), rtol=0, atol=1e-4):
+        raise ValueError('Invalid episode age')
+    event, d, observed = (arrays[k] for k in ('has_event', 'event_time', 'observed'))
+    if event.dtype != np.bool_:
+        raise ValueError('Invalid survival label shapes/types')
+    support = np.asarray(remaining_steps(x, cfg))[:, None]
+    if np.any(event & ((d < 1) | (d > support) | (d != np.rint(d)))):
+        raise ValueError('First event outside true finite support')
+    if np.any((observed < 0) | (observed > cfg.horizon) | (observed != np.rint(observed))):
+        raise ValueError('Invalid censoring length')
+    if np.any(event & (d > observed)):
+        raise ValueError('First event occurs after the observed interval')
+
+
+@partial(jax.jit, static_argnames=('cfg',))
+def supported_logits(train, prior, x, action, cfg, calibration=0.):
+    # Freeze parameter leaves, retaining the prior's input/action derivative.
+    xa = jnp.concatenate((x, action), -1)
+    prior = jax.tree.map(jax.lax.stop_gradient, prior)
+    logits = jax.vmap(lambda p:c.mlp(p, xa))(train)
+    logits += cfg.prior_scale * jax.vmap(lambda p:c.mlp(p, xa))(prior)
+    return jnp.moveaxis(logits, 0, -2)+jnp.asarray(calibration,logits.dtype)
+
+
+@partial(jax.jit, static_argnames=('cfg',))
+def cumulative_members(train, prior, x, action, cfg, calibration=0.):
+    logits = supported_logits(train, prior, x, action, cfg, calibration)
+    active = jnp.arange(1, cfg.horizon+1) <= remaining_steps(x, cfg)[..., None]
+    # After true safe completion, no further event can occur. F stays constant;
+    # it must NOT be set back to zero. H remains 40 even in short remaining tails.
+    log_survival = jnp.where(active[..., None, :], jax.nn.log_sigmoid(-logits), 0.)
+    return -jnp.expm1(jnp.cumsum(log_survival, -1))
+
+
+@partial(jax.jit, static_argnames=('cfg',))
+def risk_components(train, prior, x, action, cfg, calibration=0.):
+    f = cumulative_members(train, prior, x, action, cfg, calibration)
+    mean = f.mean(-2)
+    var = f.var(-2)
+    exact = jnp.sqrt(var)
+    smooth = jnp.sqrt(jnp.maximum(var, 1e-12))
+    std = jax.lax.stop_gradient(exact)+(smooth-jax.lax.stop_gradient(smooth))
+    return mean+cfg.kappa*std, mean, std
+
+
+@partial(jax.jit, static_argnames=('cfg',))
+def risk_score(train, prior, x, action, cfg, calibration=0.):
+    u, mean, std = risk_components(train, prior, x, action, cfg, calibration)
+    return u[..., -1], mean[..., -1], std[..., -1]
+
+
+def priority_from_curve(u, cfg):
+    """One reduction for target construction, direct gradients and diagnostics.
+
+    Keep the caller's NumPy/JAX backend; do not introduce a new rounding path.
+    """
+    if cfg.risk_readout == 'terminal':
+        return u[..., -1]
+    if cfg.risk_readout == 'time':
+        return u.mean(-1)
+    if cfg.risk_readout == 'terminal_plus_time':
+        return u[..., -1]+u.mean(-1)
+    raise ValueError('Unknown risk readout')
+
+
+@partial(jax.jit, static_argnames=('cfg',))
+def corrected_priority(train, prior, x, action, cfg, calibration=0.):
+    u, _, _ = risk_components(train, prior, x, action, cfg, calibration)
+    return priority_from_curve(u, cfg)
+
+
+def survival_terms(p, prior, batch, cfg, calibration=0.):
+    x = jnp.broadcast_to(batch['x'][:, None], batch['actions'].shape[:-1]+(6,))
+    logits = supported_logits(p, prior, x, batch['actions'], cfg, calibration)
+    bins = jnp.arange(1, cfg.horizon+1)
+    event = batch['has_event'][..., None, None]
+    d = batch['event_time'][..., None, None]
+    observed = batch['observed'][..., None, None]
+    active = bins <= remaining_steps(x, cfg)[..., None, None]
+    survive = active & (bins <= jnp.where(event, d-1, observed))
+    event_bin = active & event & (bins == d)
+    losses = jnp.sum(jnp.where(survive, jax.nn.softplus(logits), 0.)+
+                     jnp.where(event_bin, jax.nn.softplus(-logits), 0.), -1)
+    informative = (survive | event_bin).any(-1)
+    weights = batch['weights'][:, None, :]*informative
+    counts = weights.sum((0, 1))
+    per_head = (losses*weights).sum((0, 1))/jnp.maximum(counts, 1.)
+    loss = jnp.where(counts > 0, per_head, 0.).sum()/jnp.maximum((counts > 0).sum(), 1)
+    return loss, counts > 0
+
+
+def validate_contrast_batch(batch, cfg):
+    """This Toy collects complete branch windows, not outcome-selected cases.
+
+    A censored branch bank needs a censoring-aware estimator; never fill its
+    unknown cumulative outcomes with zeros for the contrast objective.
+    """
+    support = np.asarray(remaining_steps(batch['x'], cfg))[:, None]
+    known = np.asarray(batch['has_event']) | (np.asarray(batch['observed']) >= support)
+    if not known.all():
+        raise ValueError('CDF contrast requires complete branch outcomes; no censor-to-safe labels')
+
+
+def risk_contrast_loss(p, prior, batch, cfg, calibration=0.):
+    """Proper same-state CDF-difference regression on complete Toy branches.
+
+    Center the prediction error over first-action interventions, not parents.
+    This equals averaged pairwise squared CDF-difference error up to a constant.
+    Common random numbers change variance, not E[Y_i-Y_j]. No oracle risk is used.
+    One parent bootstrap weight is shared by all its actions and horizon bins.
+    """
+    x = jnp.broadcast_to(batch['x'][:, None], batch['actions'].shape[:-1]+(6,))
+    f = cumulative_members(p, prior, x, batch['actions'], cfg, calibration)
+    bins = jnp.arange(1, cfg.horizon+1)
+    y = (batch['has_event'][..., None] & (bins >= batch['event_time'][..., None])).astype(f.dtype)
+    error = f-y[..., None, :]
+    centered = error-error.mean(1, keepdims=True)
+    per_parent_head = jnp.square(centered).mean((1, 3))
+    weights = batch['weights']*(remaining_steps(batch['x'], cfg)>0)[:, None]
+    counts = weights.sum(0)
+    per_head = (per_parent_head*weights).sum(0)/jnp.maximum(counts, 1.)
+    return jnp.where(counts>0, per_head, 0.).sum()/jnp.maximum((counts>0).sum(), 1)
+
+
+def learning_terms(p, prior, batch, cfg, calibration=0.):
+    nll, active = survival_terms(p, prior, batch, cfg, calibration)
+    return nll+RISK_CONTRAST_WEIGHT*risk_contrast_loss(p, prior, batch, cfg, calibration), active
+
+
+@partial(jax.jit, static_argnames=('cfg','train_risk','contrast'))
+def fit_supported_critics(state, data, cfg, train_risk=True, contrast=False, risk_scale=1.0,
+                          risk_data=None):
+    def step(carry, _):
+        rp, ro, qp, qo, key = carry
+        if risk_data is None:
+            key, k = jax.random.split(key)
+            ix = jax.random.randint(k, (cfg.batch_parents,), 0, len(data['x']))
+            qbatch = jax.tree.map(lambda v:v[ix], data)
+            rbatch = qbatch
+        else:
+            key, qk, rk = jax.random.split(key, 3)
+            qix = jax.random.randint(qk, (cfg.batch_parents,), 0, len(data['x']))
+            rix = jax.random.randint(rk, (cfg.batch_parents,), 0, len(risk_data['x']))
+            qbatch = jax.tree.map(lambda v:v[qix], data)
+            rbatch = jax.tree.map(lambda v:v[rix], risk_data)
+        (rl, active), rg = jax.value_and_grad(learning_terms, has_aux=True)(
+            rp, state['prior'], rbatch, cfg, state.get('risk_calibration', 0.))
+        ql, qg = jax.value_and_grad(c.q_loss)(qp, qbatch, contrast)
+        if train_risk:
+            rp, ro, rn = c.adam(rp, rg, ro, cfg.lr*risk_scale, active)
+        else:
+            rn = jnp.array(0.)
+        qp, qo, qn = c.adam(qp, qg, qo, cfg.lr)
+        return (rp, ro, qp, qo, key), jnp.array([rl, ql, rn, qn])
+    (rp, ro, qp, qo, key), logs = jax.lax.scan(step,
+        (state['risk'], state['risk_opt'], state['q'], state['q_opt'], state['key']),
+        None, length=cfg.critic_steps)
+    return dict(state, risk=rp, risk_opt=ro, q=qp, q_opt=qo, key=key), logs
+
+
+@partial(jax.jit, static_argnames=('cfg',))
+def utility(state, x, actions, cfg):
+    """The shared risk-sensitive score; not a hard probability constraint."""
+    risk = corrected_priority(state['risk'], state['prior'], x, actions, cfg,
+                              state.get('risk_calibration', 0.))
+    risk = risk if cfg.risk_penalty == 'absolute' else jax.nn.relu(risk-cfg.epsilon)
+    return c.q_score(state['q'], x, actions)-cfg.risk_price*risk
+
+
+@dataclass(frozen=True)
+class Target:
+    arrays: dict
+    actor_hash: str
+    critic_hash: str
+    config_hash: str
+    array_hash: str
+    round_index: int
+    mode: str
+
+    def verify(self, state, cfg, *, mode, round_index):
+        if mode not in MODES:
+            raise ValueError('Unknown arm')
+        if any(type(r) is not int or r < 0 for r in (round_index, self.round_index)):
+            raise ValueError('Explicit nonnegative target/current round required')
+        if self.config_hash != cfg_hash(cfg) or self.array_hash != c.digest(self.arrays):
+            raise ValueError('Changed endpoint bank or configuration')
+        if self.mode != mode:
+            raise ValueError('Cannot silently reuse another ablation target')
+        calibration = state.get('risk_calibration', 0.)
+        critic_hashes = (c.digest((state['risk'], state['prior'], state['q'], calibration)),)
+        if float(np.asarray(calibration)) == 0.:
+            # Read-only compatibility for pre-calibration frozen interventions.
+            critic_hashes += (c.digest((state['risk'], state['prior'], state['q'])),)
+        if mode == 'frozen_target':
+            if self.round_index != 0 or round_index < 0:
+                raise ValueError('Frozen target must be the registered first-round bank')
+            if round_index == 0 and (self.actor_hash != c.digest(state['actor']) or
+                    self.critic_hash not in critic_hashes):
+                raise ValueError('The first frozen target must still be current when first fitted')
+        elif (self.round_index != round_index or self.actor_hash != c.digest(state['actor']) or
+              self.critic_hash not in critic_hashes):
+            raise ValueError('Stale current-policy p-star target or changed critics')
+        finite(self.arrays)
+
+
+
+def supported_target_bank(state, data, cfg, round_index, mode='full'):
+    key = jax.random.fold_in(jax.random.PRNGKey(cfg.seed+911), round_index)
+    x = data['x']
+    z = jax.random.normal(key, (len(x), cfg.particles, 2))
+    xx = jnp.broadcast_to(x[:, None], (len(x), cfg.particles, 6))
+    actions = np.asarray(c.flow(state['actor'], xx, z, cfg))
+    q = np.asarray(c.q_score(state['q'], xx, actions))
+    all_u, all_mean, all_std = map(np.asarray, risk_components(
+        state['risk'], state['prior'], xx, actions, cfg, state.get('risk_calibration', 0.)))
+    u, mean, std = all_u[..., -1], all_mean[..., -1], all_std[..., -1]
+    priority = priority_from_curve(all_u, cfg)
+    probability = c.pstar(q, priority, cfg, mode)
+    rng = np.random.default_rng(cfg.seed+round_index*991)
+    targets, indices, permutations = [], [], []
+    for i in range(len(x)):
+        ids = np.searchsorted(np.cumsum(probability[i]),
+            (np.arange(cfg.particles)+rng.random())/cfg.particles).clip(0, cfg.particles-1)
+        ends = actions[i, ids]
+        perm = c.linear_sum_assignment(((actions[i, :, None]-ends[None])**2).sum(-1))[1]
+        targets.append(ends[perm]); indices.append(ids); permutations.append(perm)
+    return dict(x=np.asarray(x), noise=np.asarray(z), target=np.asarray(targets), old_actions=actions,
+                q=q, u=u, mean=mean, std=std, risk_priority=priority, p=probability,
+                indices=np.asarray(indices), permutations=np.asarray(permutations))
+
+
+def build_target(state, batch, cfg, *, mode, round_index=None):
+    batch.verify(state, cfg, round_index=round_index)
+    if mode not in MODES:
+        raise ValueError('Unknown arm')
+    effective = mode if mode in ('no_risk', 'no_reshape') else 'full'
+    bank = supported_target_bank(state, batch.arrays, cfg, batch.round_index, mode=effective)
+    if not np.allclose(bank['p'].sum(-1), 1., atol=1e-12) or np.any(bank['p'] < 0):
+        raise AssertionError('Invalid p-star probability mass')
+    # Hungarian assignment may change pairing, never the endpoint multiset.
+    for i, (idx, perm) in enumerate(zip(bank['indices'], bank['permutations'])):
+        if sorted(perm.tolist()) != list(range(cfg.particles)):
+            raise AssertionError('OT is not a permutation')
+        np.testing.assert_array_equal(bank['target'][i], bank['old_actions'][i, idx][perm])
+    return Target(bank, c.digest(state['actor']),
+                  c.digest((state['risk'], state['prior'], state['q'], state.get('risk_calibration', 0.))), cfg_hash(cfg),
+                  c.digest(bank), batch.round_index, mode)
+
+
+@partial(jax.jit, static_argnames=('cfg',))
+def _direct(state, bank, cfg, scale):
+    def step(carry, _):
+        actor, opt, key = carry
+        key, k = jax.random.split(key)
+        ix = jax.random.randint(k, (cfg.batch_parents,), 0, len(bank['x']))
+        z = bank['noise'][ix]
+        xx = jnp.broadcast_to(bank['x'][ix, None], z.shape[:-1]+(6,))
+        def objective(p):
+            return -utility(state, xx, c.flow(p, xx, z, cfg), cfg).mean()
+        loss, grad = jax.value_and_grad(objective)(actor)
+        actor, opt, norm = c.adam(actor, grad, opt, cfg.actor_lr*scale)
+        return (actor, opt, key), jnp.array([loss, norm])
+    (actor, opt, key), logs = jax.lax.scan(step, (state['actor'], state['actor_opt'], state['key']),
+                                        None, length=cfg.actor_steps)
+    return dict(state, actor=actor, actor_opt=opt, key=key), logs
+
+
+def fit_policy(state, target, cfg, *, mode, round_index, return_trace=False):
+    target.verify(state, cfg, mode=mode, round_index=round_index)
+    frozen = c.digest((state['risk'], state['prior'], state['q'], state['risk_opt'], state['q_opt'], state.get('risk_calibration', 0.)))
+    bank = {k:jnp.asarray(target.arrays[k]) for k in ('x', 'noise', 'target')}
+    scale = 1. if cfg.actor_decay == 0 else cfg.actor_decay/(cfg.actor_decay+round_index)
+    xx = jnp.broadcast_to(bank['x'][:, None], bank['noise'].shape[:-1]+(6,))
+    def endpoints(current):
+        return c.flow(current['actor'], xx, bank['noise'], cfg)
+    def propose(current, step_scale):
+        return (_direct(current, bank, cfg, step_scale) if mode == 'direct_score'
+                else c.update_actor(current, bank, cfg, step_scale))
+    new, logs, scale, trace = guard.backtrack(state, scale, propose, endpoints, c.digest,
+                                               max_rms=guard.limit_for_round(round_index))
+    finite((new, logs))
+    if c.digest((new['risk'], new['prior'], new['q'], new['risk_opt'], new['q_opt'], new.get('risk_calibration', 0.))) != frozen:
+        raise AssertionError('Policy fit changed frozen evaluators or their Adam state')
+    if mode == 'no_reshape' and c.digest(new) != c.digest(state):
+        raise AssertionError('An exact self-target must be a no-op, including Adam momentum')
+    return (new, logs, scale, trace) if return_trace else (new, logs, scale)

@@ -1,0 +1,73 @@
+{
+  "trained_at": "2026-11-25T15:09:54",
+  "seed": 20261125,
+  "obs_dim": 386,
+  "n_train_samples": 99200,
+  "n_val_samples": 16800,
+  "total_wall_s": 175.52,
+  "risk_train_s": 57.83,
+  "flow_train_s": 2.14,
+  "calibration": {
+    "temp": 1.0747747421264648,
+    "bias": -0.3372097313404083
+  },
+  "heldout_metrics": {
+    "n_samples": 8400,
+    "pos_rate": 0.4242,
+    "auroc_mean": 0.9951,
+    "auroc_ucb": 0.9933,
+    "ece": 0.0085,
+    "brier": 0.0257,
+    "per_regime": {
+      "ped_crossing": {
+        "n": 400,
+        "pos_rate": 0.3625,
+        "auroc": 0.995,
+        "ece": 0.0245,
+        "brier": 0.0276
+      },
+      "cyclist_crossing": {
+        "n": 2800,
+        "pos_rate": 0.3357,
+        "auroc": 0.998,
+        "ece": 0.0131,
+        "brier": 0.017
+      },
+      "halfway_stop_ped": {
+        "n": 2000,
+        "pos_rate": 0.469,
+        "auroc": 0.9931,
+        "ece": 0.0178,
+        "brier": 0.0316
+      },
+      "compound_static_dyn": {
+        "n": 2000,
+        "pos_rate": 0.5045,
+        "auroc": 0.9952,
+        "ece": 0.0126,
+        "brier": 0.0265
+      },
+      "clear_and_passed": {
+        "n": 1200,
+        "pos_rate": 0.4425,
+        "auroc": 0.9909,
+        "ece": 0.0224,
+        "brier": 0.0343
+      }
+    }
+  },
+  "flow_candidate_stats": {
+    "mean_a_lat": -0.0001,
+    "mean_a_lon": 0.0577,
+    "min_a_lat": -0.9237,
+    "max_a_lat": 0.9242,
+    "min_a_lon": -0.9523,
+    "max_a_lon": 0.968,
+    "frac_left_bypass": 0.1875,
+    "frac_brake": 0.125
+  },
+  "sha256": {
+    "real_dynamic_risk_head.pt": "2a036d16434c2401bf99e3b223a942c6d1cdd0fd85611c03c1deaeb8a5a709bf",
+    "old_flow.pt": "99f09ba34621231a436ada09b304e04c7c1fbce0f2b528fd31f67f974bc92df7"
+  }
+}

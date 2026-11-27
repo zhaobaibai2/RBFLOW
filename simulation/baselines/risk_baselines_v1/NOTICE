@@ -1,0 +1,19 @@
+FCSRL reference and attribution
+
+Feasibility Consistent Representation Learning for Safe Reinforcement Learning
+Zhepeng Cen, Yihang Yao, Zuxin Liu, Ding Zhao (ICML 2024)
+Official implementation: https://github.com/czp16/FCSRL
+Pinned revision: d882b91054d52c7a63a18a21f7db67bbbed82b63
+Licensed by its contributors under Apache License 2.0, included in LICENSES/Apache-2.0.txt.
+
+The JAX files here are changed adaptations for the ToyDrive Task V1 environment,
+not files supplied or endorsed by the original authors. See ADAPTATION.md for
+algorithm, optimization, boundary, cost-budget and initialization differences.
+No benchmark scores or formal safety guarantees are inherited by this port.
+
+FISOR algorithm reference:
+Yinan Zheng, Jianxiong Li, Dongjie Yu, Yujie Yang, Shengbo Eben Li,
+Xianyuan Zhan, Jingjing Liu, ICLR 2024.
+https://github.com/ZhengYinan-AIR/FISOR
+No upstream source files have been redistributed. The independent functional
+JAX implementation documents the algorithmic source and adaptation separately.

@@ -1,0 +1,210 @@
+"""Opt-in recovery for a rejected minibatch direction, not a larger trust radius.
+
+One full-training-bank recovery is allowed per outer round and fully charged.
+Adam moments reset only when their full-bank direction is non-descent. A failed
+trial commits neither parameters, moments nor RNG. No simulator labels or Q/Risk
+scores enter acceptance; the original p-star endpoints stay the only target.
+"""
+from bridge import a, c, k, np, jax, jnp
+
+
+def full_bank_gradient(actor, bank, cfg):
+    """Exact parent-weighted full-bank gradient, bounded-memory accumulation."""
+    from extraction import gradient
+    count = len(bank['x']); result = jax.tree.map(jnp.zeros_like, actor)
+    loss = 0.; calls = 0
+    for begin in range(0, count, cfg.batch_parents):
+        end = min(count, begin+cfg.batch_parents)
+        part = jax.tree.map(lambda v:v[begin:end], bank)
+        value, grad = gradient(actor, part, cfg)
+        weight = (end-begin)/count
+        result = jax.tree.map(lambda acc, v:acc+weight*v, result, grad)
+        loss += float(value)*weight; calls += 1
+    return loss, result, calls
+
+
+def direction_dot(grad, before, after):
+    return float(sum(np.vdot(np.asarray(g, dtype=float), np.asarray(v,dtype=float)-np.asarray(u,dtype=float))
+                     for g,u,v in zip(jax.tree.leaves(grad),jax.tree.leaves(before),jax.tree.leaves(after))))
+
+
+def risk_profile(state, x, actions, cfg):
+    """Parent-averaged 40-step upper-risk readout on the registered endpoint bank."""
+    xx=jnp.broadcast_to(jnp.asarray(x)[:,None],actions.shape[:-1]+(6,))
+    upper,_,_=a.risk_components(state['risk'],state['prior'],xx,actions,cfg,
+                                state.get('risk_calibration',0.))
+    parent=np.asarray(upper[...,-1]).mean(axis=1)
+    return dict(mean=float(parent.mean()),p90=float(np.quantile(parent,.90)),
+        maximum=float(parent.max()),parents=int(len(parent)),
+        definition='upper ensemble cumulative Risk at H=40; average particles within parent')
+
+
+def fit_recover(state, target, cfg, round_index, *, gradient_budget=None, max_steps=None,
+                line_trials=8, risk_guard=False):
+    from extraction import gradient, adam_proposal, geometry
+    target.verify(state, cfg, mode=target.mode, round_index=round_index)
+    if target.mode == 'direct_score':
+        raise ValueError('Recovery is endpoint extraction, not the direct-score control')
+    bank = {key:jnp.asarray(target.arrays[key]) for key in ('x','noise','target')}
+    n, particles = bank['noise'].shape[:2]
+    unit, full_unit = cfg.batch_parents*particles, n*particles
+    budget = cfg.actor_steps*8*unit if gradient_budget is None else gradient_budget
+    cap = cfg.actor_steps if max_steps is None else max_steps
+    if (type(budget) is not int or budget < 0 or type(cap) is not int or cap < 1 or
+        type(line_trials) is not int or line_trials < 1 or type(risk_guard) is not bool):
+        raise ValueError('Invalid recovery work/step/line-search budget')
+    limit = a.guard.limit_for_round(round_index)
+    def endpoints(actor):
+        return k.endpoints(actor,bank['x'],bank['noise'],cfg,cfg.batch_parents)
+    reference = endpoints(state['actor']); _, geom = geometry(reference,bank['target'],limit)
+    loss = geom['mse_before']; current = state
+    initial_hash = c.digest(state)
+    frozen = c.digest((state['risk'],state['risk_opt'],state['q'],state['q_opt'],state['prior'],state.get('risk_calibration',0.)))
+    cost = dict(gradient_calls=0,gradient_endpoints=0,check_forward_endpoints=full_unit,
+                adam_proposals=0,accepted_steps=0,risk_guard_forward_endpoints=0)
+    reference_risk = risk_profile(state,bank['x'],reference,cfg) if risk_guard else None
+    if risk_guard:
+        cost['risk_guard_forward_endpoints']+=full_unit
+    trials, logs, recoveries = [], [], []
+    used = False; stop = 'step_cap'
+    scale = 1. if cfg.actor_decay == 0 else cfg.actor_decay/(cfg.actor_decay+round_index)
+    lr = cfg.actor_lr*scale
+    def search(grad, opt, step, stage, reset):
+        for trial in range(line_trials):
+            actor, proposed_opt, norm = adam_proposal(current['actor'],grad,opt,lr/2**trial)
+            cost['adam_proposals'] += 1
+            ac = endpoints(actor); cost['check_forward_endpoints'] += full_unit
+            a.finite((ac,proposed_opt,norm))
+            value = float(np.square(ac.astype(float)-np.asarray(bank['target'])).sum(-1).mean())
+            motion, rms = a.guard.endpoint_motion(reference,ac)
+            descent = value < loss-max(1e-12,abs(loss)*1e-8)
+            within = motion <= limit
+            candidate_risk = risk_profile(state,bank['x'],ac,cfg) if risk_guard and descent and within else None
+            if candidate_risk is not None:
+                cost['risk_guard_forward_endpoints']+=full_unit
+            risk_safe = (not risk_guard or (candidate_risk is not None and
+                candidate_risk['mean']<=reference_risk['mean']+1e-10 and
+                candidate_risk['p90']<=reference_risk['p90']+1e-10))
+            accepted = bool(descent and within and risk_safe)
+            trials.append(dict(step=step,trial=trial,stage=stage,lr=lr/2**trial,
+                loss_before=loss,loss_after=value,max_parent_rms=motion,global_rms=rms,
+                descent=bool(descent),within_radius=bool(within),accepted=accepted,
+                risk_safe=bool(risk_safe),risk_profile=candidate_risk,
+                optimizer_reset=bool(reset),adam_count_before=int(opt[2]),adam_count_after=int(proposed_opt[2]),
+                actor_hash=c.digest(actor)))
+            if accepted:
+                return actor,proposed_opt,norm,value
+        return None
+    if np.array_equal(reference,np.asarray(bank['target'])):
+        stop = 'exact_self_target'
+    else:
+        for step in range(cap):
+            if cost['gradient_endpoints']+unit > budget:
+                stop='gradient_budget';break
+            key,sample = jax.random.split(current['key'])
+            ids = jax.random.randint(sample,(cfg.batch_parents,),0,n)
+            mini = jax.tree.map(lambda v:v[ids],bank)
+            mini_loss,grad = gradient(current['actor'],mini,cfg);a.finite((mini_loss,grad))
+            cost['gradient_calls']+=1;cost['gradient_endpoints']+=unit
+            accepted = search(grad,current['actor_opt'],step,'minibatch',False)
+            log_loss = float(mini_loss)
+            if accepted is None and not used:
+                if cost['gradient_endpoints']+full_unit > budget:
+                    stop='recovery_gradient_budget';break
+                used=True
+                log_loss,fg,calls=full_bank_gradient(current['actor'],bank,cfg);a.finite((log_loss,fg))
+                cost['gradient_calls']+=calls;cost['gradient_endpoints']+=full_unit
+                proposal,_,_=adam_proposal(current['actor'],fg,current['actor_opt'],lr)
+                cost['adam_proposals']+=1
+                dot=direction_dot(fg,current['actor'],proposal)
+                if not np.isfinite(dot):raise FloatingPointError('Nonfinite descent diagnostic')
+                reset=dot>=0
+                opt=c.adam_init(current['actor']) if reset else current['actor_opt']
+                recoveries.append(dict(step=step,full_bank_directional_change=dot,
+                    reset_requested=bool(reset),reset_applied=False,full_bank_gradient_endpoints=full_unit))
+                accepted=search(fg,opt,step,'full_bank_recovery',reset)
+                if accepted is not None:
+                    recoveries[-1]['reset_applied']=bool(reset)
+            if accepted is None:
+                rows=[row for row in trials if row['step']==step]
+                if any(row['descent'] and row['within_radius'] and not row.get('risk_safe',True) for row in rows):
+                    stop='risk_guard_rejected_descent'
+                elif any(row['descent'] and not row['within_radius'] for row in rows):
+                    stop='global_radius_or_descent_limit'
+                else:
+                    stop=('no_full_bank_descent_after_recovery' if recoveries and recoveries[-1]['step']==step
+                          else 'recovery_allowance_exhausted' if used else 'no_acceptable_descent')
+                break
+            actor,opt,norm,loss=accepted
+            current=dict(current,actor=actor,actor_opt=opt,key=key)
+            logs.append([log_loss,float(norm)]);cost['accepted_steps']+=1
+    if c.digest(state)!=initial_hash or frozen!=c.digest((current['risk'],current['risk_opt'],current['q'],current['q_opt'],current['prior'],current.get('risk_calibration',0.))):
+        raise AssertionError('Recovery mutated source or frozen critic state')
+    receipt=dict(rule=('stepwise-conditional-full-bank-recovery-v2-risk-guard' if risk_guard else
+                       'stepwise-conditional-full-bank-recovery-v1'),
+        risk_guard=bool(risk_guard),reference_risk_profile=reference_risk,
+        risk_guard_limit=dict(mean_nonincrease=True,p90_nonincrease=True,
+                              p90_max=reference_risk['p90']) if risk_guard else None,
+        reference_actor=c.digest(state['actor']),
+        target_hash=target.array_hash,limit=limit,geometry=geom,loss_after=loss,stop_reason=stop,
+        work_budget=budget,costs=cost,trials=trials,recoveries=recoveries,
+        minibatch_endpoints=unit,full_bank_endpoints=full_unit,
+        full_bank_chunks=(n+cfg.batch_parents-1)//cfg.batch_parents,
+        adam_initial_count=int(state['actor_opt'][2]),adam_final_count=int(current['actor_opt'][2]),
+        reset_count=sum(row['reset_applied'] for row in recoveries),
+        note='Opt-in candidate; full-bank work charged; no efficacy guarantee; radius unchanged')
+    return current,np.asarray(logs,dtype=np.float32).reshape(-1,2),receipt
+
+
+def validate_counts(record, start_count, end_count, accepted_count):
+    """Replay counters including an accepted mid-round conditional reset."""
+    if record['rule'] not in ('stepwise-conditional-full-bank-recovery-v1',
+                              'stepwise-conditional-full-bank-recovery-v2-risk-guard'):
+        raise ValueError('Wrong recovery receipt')
+    risk_guard=bool(record.get('risk_guard',False))
+    if risk_guard != (record['rule']=='stepwise-conditional-full-bank-recovery-v2-risk-guard'):
+        raise ValueError('Risk guard rule/receipt disagreement')
+    rows=[row for row in record['trials'] if row['accepted']]
+    t=int(start_count);resets=0
+    for row in rows:
+        if row['optimizer_reset']:
+            if row['stage']!='full_bank_recovery':raise ValueError('Unregistered optimizer reset')
+            t=0;resets+=1
+        if row['adam_count_before']!=t or row['adam_count_after']!=t+1:
+            raise ValueError('Recovery Adam count mismatch')
+        if (not row['descent'] or not row['within_radius'] or row['loss_after']>=row['loss_before'] or
+            (risk_guard and not row.get('risk_safe',False))):
+            raise ValueError('Recovery accepted invalid trial')
+        t+=1
+    if (len(rows)!=accepted_count or t!=end_count or record['adam_initial_count']!=start_count or
+        record['adam_final_count']!=end_count or resets!=record['reset_count'] or
+        record['costs']['accepted_steps']!=accepted_count or len(record['recoveries'])>1 or
+        record['costs']['gradient_endpoints']>record['work_budget']):
+        raise ValueError('Recovery work/reset counters disagree')
+
+    mini_count=len({r['step'] for r in record['trials'] if r['stage']=='minibatch'})
+    full_count=len(record['recoveries'])
+    costs=record['costs']
+    checked_profiles=sum(row.get('risk_profile') is not None for row in record['trials'])
+    expected_risk_endpoints=(1+checked_profiles)*record['full_bank_endpoints'] if risk_guard else 0
+    if (costs['gradient_endpoints']!=mini_count*record['minibatch_endpoints']+full_count*record['full_bank_endpoints'] or
+        costs['gradient_calls']!=mini_count+full_count*record['full_bank_chunks'] or
+        costs['adam_proposals']!=len(record['trials'])+full_count or
+        costs['check_forward_endpoints']!=(1+len(record['trials']))*record['full_bank_endpoints'] or
+        costs.get('risk_guard_forward_endpoints',0)!=expected_risk_endpoints):
+        raise ValueError('Recovery discarded or invented optimization work')
+    if risk_guard:
+        ref=record['reference_risk_profile'];limit=record['risk_guard_limit']
+        if (ref is None or limit!=dict(mean_nonincrease=True,p90_nonincrease=True,p90_max=ref['p90']) or
+            not np.isfinite([ref['mean'],ref['p90'],ref['maximum'],limit['p90_max']]).all()):
+            raise ValueError('Invalid registered Risk guard reference')
+        for row in record['trials']:
+            profile=row.get('risk_profile')
+            if profile is None:
+                if row.get('risk_safe'):
+                    raise ValueError('Risk guard claims pass without a checked proposal')
+                continue
+            expected=(profile['mean']<=ref['mean']+1e-10 and
+                profile['p90']<=ref['p90']+1e-10 and profile['p90']<=limit['p90_max']+1e-10)
+            if bool(row.get('risk_safe'))!=bool(expected):
+                raise ValueError('Risk guard decision does not replay from recorded profiles')

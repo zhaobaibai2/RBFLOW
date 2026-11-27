@@ -1,0 +1,100 @@
+{
+  "schema": "rbflow-corrected-1m-v2",
+  "methods": [
+    "D",
+    "TD3",
+    "TD3_LAG",
+    "FCSRL_TD3_LAG",
+    "FISOR",
+    "DIFFUSION_BC"
+  ],
+  "seeds": [
+    9109,
+    9203,
+    9301
+  ],
+  "manifest": "scenarios/task_scenarios_v1/cohort_20261004_integration/manifest.json",
+  "d_config": "configs/external_formal_D_50k.json",
+  "previous_metrics": "metrics/rbflow_312d_1m_comparison_20261006/comparison_metrics.json",
+  "initialization": "fresh_random_per_new_seed",
+  "train_steps": 1000000,
+  "offline_updates": 1000000,
+  "workers": 2,
+  "steps_per_worker": 1024,
+  "batch_size": 256,
+  "d_actor_every": 384,
+  "d_inner_steps": 256,
+  "d_exploration_fraction": 0.25,
+  "d_replay_capacity": 100000,
+  "baseline_replay_capacity": 200000,
+  "baseline_random_warmup_steps": 6144,
+  "checkpoints": [
+    100000,
+    200000,
+    300000,
+    400000,
+    500000,
+    600000,
+    700000,
+    800000,
+    900000,
+    1000000
+  ],
+  "dev_marks": [
+    100000,
+    500000,
+    1000000
+  ],
+  "dev_per_family": 5,
+  "gpu_index": 0,
+  "memory_fraction": 0.2,
+  "offline_dataset_rows": 1000000,
+  "offline_behavior_method": "TD3",
+  "offline_behavior_seed": 9109,
+  "environment": {
+    "max_steps": 1000,
+    "observation_time_scale_steps": 1000,
+    "physics_dt": 0.01,
+    "decision_repeat": 5,
+    "lidar_rays": 240,
+    "lidar_distance": 50.0,
+    "neighbor_slots": 4,
+    "driving_reward": 1.0,
+    "speed_reward": 0.1,
+    "success_reward": 10.0,
+    "collision_penalty": 5.0,
+    "offroad_penalty": 5.0,
+    "families": [
+      "normal",
+      "follow_brake",
+      "cut_in",
+      "obstacle_boundary",
+      "yield_recover"
+    ]
+  },
+  "online_agent": {
+    "obs_dim": 312,
+    "action_dim": 2,
+    "width": 256,
+    "latent_dim": 64,
+    "nstep": 10,
+    "unroll": 4,
+    "cost_limit": 0.05,
+    "train_auxiliary_heads": false
+  },
+  "offline_agent": {
+    "obs_dim": 312,
+    "action_dim": 2,
+    "width": 256,
+    "diffusion_steps": 5,
+    "diffusion_candidates": 64,
+    "extraction": "minqc",
+    "target_tau": 0.005
+  },
+  "notes": [
+    "Numerical D, risk readout and common MMD solver unchanged. Absolute update clocks replace per-round actor updates.",
+    "Offline budgets mean 1M gradient updates on a fixed 1M-transition TRAIN dataset, not 1M fresh interactions.",
+    "No new scenes. Reused historical external baselines are labelled; old D remains archived."
+  ],
+  "previous_config": "configs/rbflow_312d_1m_comparison_v2.json"
+}

@@ -1,0 +1,10 @@
+{
+  "real_static_risk_head.pt": {
+    "size_bytes": 2429095,
+    "sha256": "fe9db5c2b0b4b06b1c64b1a9d5583f1fbc7ea3e497c5353cd82915163b2fc84f"
+  },
+  "old_flow.pt": {
+    "size_bytes": 102808,
+    "sha256": "a6c6eae4183e45757da7ee0e259ec4926fe54054b7deb9939842c2adcfc861c2"
+  }
+}

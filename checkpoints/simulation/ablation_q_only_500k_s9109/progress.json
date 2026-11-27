@@ -1,0 +1,97 @@
+{
+  "git_commit_sha": "94b8b80682101afaf44653168c65cf8468ac73a7",
+  "total_steps": 500000,
+  "critic_updates": 125000,
+  "actor_blocks": 325,
+  "accepted_blocks": 325,
+  "round_idx": 90,
+  "scene_cursor": 2299,
+  "obs_contract": {
+    "version": "native-centered-lidar-rms-v2",
+    "native_normalization": {
+      "non_lidar_offset": 0.5,
+      "lidar_offset": 1.0,
+      "lidar_scale": 0.06454972243679027,
+      "lidar_suffix": 240
+    },
+    "native_dim": 275,
+    "native_slice": [
+      0,
+      275
+    ],
+    "neighbor_slots": 4,
+    "neighbor_fields": [
+      "present",
+      "relative_forward_m/50",
+      "relative_left_m/50",
+      "relative_forward_speed/20",
+      "relative_left_speed/20",
+      "sin_relative_heading",
+      "cos_relative_heading",
+      "length_m/10",
+      "width_m/10"
+    ],
+    "neighbor_slice": [
+      275,
+      311
+    ],
+    "time_index": 311,
+    "total_dim": 312,
+    "future_trajectory_access": false,
+    "detected_objects_only": true,
+    "observation_of_time_limit_is_not_safe_absorption": true,
+    "time_normalization_steps": 1000,
+    "scenario_metadata_in_observation": false
+  },
+  "elapsed_s": 12633.298179670237,
+  "dev_summary": {
+    "n": 80,
+    "ssr": 61.25,
+    "ur": 38.75,
+    "to": 0.0,
+    "safe_count": 49,
+    "unsafe_count": 31,
+    "collision_count": 28,
+    "offroad_count": 3,
+    "timeout_count": 0,
+    "mean_return": 167.2234413881505,
+    "by_family": {
+      "cut_in": {
+        "n": 20,
+        "ssr": 50.0,
+        "ur": 50.0,
+        "col": 7,
+        "off": 3,
+        "to": 0.0,
+        "mean_return": 147.66600783856808
+      },
+      "follow_brake": {
+        "n": 20,
+        "ssr": 50.0,
+        "ur": 50.0,
+        "col": 10,
+        "off": 0,
+        "to": 0.0,
+        "mean_return": 149.2209395355184
+      },
+      "normal": {
+        "n": 20,
+        "ssr": 100.0,
+        "ur": 0.0,
+        "col": 0,
+        "off": 0,
+        "to": 0.0,
+        "mean_return": 236.46155108260376
+      },
+      "yield_recover": {
+        "n": 20,
+        "ssr": 45.0,
+        "ur": 55.0,
+        "col": 11,
+        "off": 0,
+        "to": 0.0,
+        "mean_return": 135.54526709591167
+      }
+    }
+  }
+}

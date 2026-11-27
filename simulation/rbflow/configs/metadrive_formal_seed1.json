@@ -1,0 +1,22 @@
+{
+  "schema": "rbflow-v5.1",
+  "obs_dim": 50,
+  "hidden": 128,
+  "heads": 5,
+  "horizon": 40,
+  "dt": 0.05,
+  "epsilon": 0.1,
+  "candidates": 16,
+  "actor_candidates": 32,
+  "nfe": 8,
+  "window_stride": 5,
+  "continuation_pool": 8,
+  "continuation_samples": 4,
+  "ttc_threshold": 1.5,
+  "perception_range": 50.0,
+  "seed": 1,
+  "action_order": ["steering", "longitudinal"],
+  "observation_version": "two-24d-frames-plus-validity-v51",
+  "event_version": "post-action-collision-offroad-perceived-top3-ttc-v51",
+  "reward_version": "progress-speed-comfort-arrive-no-explicit-risk-v51"
+}

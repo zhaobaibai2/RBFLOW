@@ -1,0 +1,410 @@
+"""One shared stationary-on-augmented-state Flow, learned hazard/Q, and p-star.
+
+Simulator knowledge is confined to reset/transition. Learning receives only
+observations, actions, realized rewards, first-event times and survival lengths.
+No oracle risk, selector, separate stage actor, or post-hoc checkpoint selection.
+"""
+from __future__ import annotations
+from dataclasses import dataclass, asdict
+from functools import partial
+import hashlib
+import json
+import numpy as np
+import jax
+import jax.numpy as jnp
+from scipy.optimize import linear_sum_assignment
+
+
+@dataclass(frozen=True)
+class Config:
+    horizon: int = 40
+    episode_steps: int = 64
+    heads: int = 5
+    kappa: float = 2.0
+    prior_scale: float = 0.2
+    epsilon: float = 0.1
+    gamma: float = 0.99
+    nfe: int = 8
+    hidden: int = 48
+    parents: int = 256
+    branch_actions: int = 16
+    particles: int = 64
+    rounds: int = 12
+    critic_steps: int = 450
+    actor_steps: int = 120
+    batch_parents: int = 32
+    lr: float = 0.002
+    actor_lr: float = 0.0005
+    temperature: float = 0.15
+    risk_price: float = 15.0
+    initial_std: float = 0.50
+    evaluation_parents: int = 512
+    seed: int = 0
+    risk_penalty: str = "absolute"
+    actor_decay: float = 12.0
+    risk_readout: str = "time"
+
+    def __post_init__(self):
+        if not np.isfinite(self.actor_decay) or self.actor_decay < 0: raise ValueError('actor_decay')
+        if self.risk_readout not in ('time','terminal_plus_time','terminal'): raise ValueError('risk_readout')
+        for name,value in asdict(self).items():
+            if isinstance(value,float) and not np.isfinite(value):raise ValueError('Nonfinite '+name)
+        if min(self.lr,self.actor_lr)<=0 or not 0<self.initial_std<1:raise ValueError('optimizer/noise scale')
+        if self.prior_scale<0 or type(self.seed) is not int or self.seed<0:raise ValueError('prior/seed')
+        if self.risk_penalty not in ('absolute','hinge'): raise ValueError('risk_penalty')
+        if self.horizon != 40 or self.heads != 5 or self.kappa != 2.0 or self.epsilon != .1:
+            raise ValueError('This experiment fixes the original H/K/kappa/epsilon')
+        for k in ('episode_steps','nfe','hidden','parents','branch_actions','particles','rounds','critic_steps','actor_steps','batch_parents','evaluation_parents'):
+            if type(getattr(self,k)) is not int or getattr(self,k)<1: raise ValueError(k)
+        if self.branch_actions < 2 or self.particles < 2: raise ValueError('Insufficient action coverage')
+        if not 0 < self.gamma <= 1 or self.temperature<=0 or self.risk_price<0: raise ValueError('objective')
+
+
+def digest(tree):
+    h=hashlib.sha256()
+    for x in jax.tree_util.tree_leaves(tree):
+        a=np.asarray(x); h.update(str((a.shape,a.dtype.str)).encode());h.update(a.tobytes())
+    return h.hexdigest()
+
+
+def mlp(p,x):
+    for i,(w,b) in enumerate(p):
+        x=x@w+b
+        if i+1<len(p):x=jax.nn.tanh(x)
+    return x
+
+
+def init_mlp(key,dims,last_scale=1.0):
+    keys=jax.random.split(key,len(dims)-1)
+    return tuple((jax.random.normal(k,(a,b))*np.sqrt(1/a)*(last_scale if i==len(keys)-1 else 1),jnp.zeros(b))
+                 for i,(k,a,b) in enumerate(zip(keys,dims[:-1],dims[1:])))
+
+
+def adam_init(p,heads=0):
+    return (jax.tree.map(jnp.zeros_like,p),jax.tree.map(jnp.zeros_like,p),jnp.zeros(heads,jnp.int32) if heads else jnp.array(0))
+
+
+def adam(p,g,o,lr,active=None):
+    norm=jnp.sqrt(sum(jnp.sum(v*v) for v in jax.tree.leaves(g)))
+    g=jax.tree.map(lambda v:v*jnp.minimum(1.,10/(norm+1e-8)),g)
+    m,v,t=o
+    mask=jnp.ones_like(t,dtype=bool) if active is None else active
+    def broadcast(value,leaf):return value.reshape(value.shape+(1,)*(leaf.ndim-value.ndim))
+    t=t+mask.astype(jnp.int32)
+    m=jax.tree.map(lambda a,b:jnp.where(broadcast(mask,a),.9*a+.1*b,a),m,g)
+    v=jax.tree.map(lambda a,b:jnp.where(broadcast(mask,a),.999*a+.001*b*b,a),v,g)
+    def update(a,b,c):
+        tt=broadcast(jnp.maximum(t,1),a)
+        step=lr*(b/(1-.9**tt))/(jnp.sqrt(c/(1-.999**tt))+1e-8)
+        return jnp.where(broadcast(mask,a),a-step,a)
+    p=jax.tree.map(update,p,m,v)
+    return p,(m,v,t),norm
+
+
+def initialize(cfg):
+    ka,kr,kp,kq=jax.random.split(jax.random.PRNGKey(cfg.seed),4)
+    # Initial Flow is a constant stochastic policy, not an oracle controller.
+    # Linear velocity in z is represented explicitly; the residual MLP is learned.
+    leak=cfg.nfe*(1-cfg.initial_std**(1/cfg.nfe))
+    mean=np.arctanh(np.array([.10,-.50],np.float32))
+    actor=init_mlp(ka,(9,cfg.hidden,cfg.hidden,2),last_scale=0.)
+    actor=actor[:-1]+((actor[-1][0],jnp.asarray(mean*leak/(1-cfg.initial_std))),)
+    dims=(8,cfg.hidden,cfg.hidden,cfg.horizon)
+    rr=jax.vmap(lambda k:init_mlp(k,dims,last_scale=.1))(jax.random.split(kr,cfg.heads))
+    init_h=1-(1-.3)**(1/cfg.horizon)
+    rr=rr[:-1]+((rr[-1][0],jnp.full_like(rr[-1][1],np.log(init_h/(1-init_h)))),)
+    prior=jax.vmap(lambda k:init_mlp(k,dims,last_scale=.2))(jax.random.split(kp,cfg.heads))
+    q=jax.vmap(lambda k:init_mlp(k,(8,cfg.hidden,cfg.hidden,1),last_scale=.1))(jax.random.split(kq,2))
+    return dict(actor=actor,risk=rr,prior=prior,q=q,actor_opt=adam_init(actor),risk_opt=adam_init(rr,cfg.heads),q_opt=adam_init(q),key=jax.random.PRNGKey(cfg.seed+91))
+
+
+def velocity(actor,x,z,t,cfg):
+    leak=cfg.nfe*(1-cfg.initial_std**(1/cfg.nfe))
+    time=jnp.broadcast_to(jnp.asarray(t),z.shape[:-1]+(1,))
+    return -leak*z+mlp(actor,jnp.concatenate((x,z,time),-1))
+
+
+@partial(jax.jit,static_argnames=('cfg',))
+def flow(actor,x,z,cfg):
+    def step(z,i):return z+velocity(actor,x,z,i/cfg.nfe,cfg)/cfg.nfe,None
+    z,_=jax.lax.scan(step,z,jnp.arange(cfg.nfe))
+    return jnp.tanh(z)
+
+
+@partial(jax.jit,static_argnames=('cfg',))
+def hazard_logits(train,prior,x,a,cfg):
+    xa=jnp.concatenate((x,a),-1)
+    logits=jax.vmap(lambda p:mlp(p,xa))(train)+cfg.prior_scale*jax.lax.stop_gradient(jax.vmap(lambda p:mlp(p,xa))(prior))
+    return jnp.moveaxis(logits,0,-2)
+
+
+@partial(jax.jit,static_argnames=('cfg',))
+def risk_score(train,prior,x,a,cfg):
+    logits=hazard_logits(train,prior,x,a,cfg)
+    members=-jnp.expm1(jax.nn.log_sigmoid(-logits).sum(-1))
+    mean=members.mean(-1);std=members.std(-1)
+    return mean+cfg.kappa*std,mean,std
+
+
+@partial(jax.jit,static_argnames=('cfg',))
+def temporal_risk_score(train,prior,x,a,cfg):
+    """Mean cumulative risk over existing H bins: retains event timing.
+
+    If all actions fail eventually, endpoint probability can be constant one.
+    Earlier versus later first events still differ in mean cumulative risk.
+    This is a changed risk utility, not a new hazard or confidence certificate.
+    """
+    logits=hazard_logits(train,prior,x,a,cfg)
+    cumulative=-jnp.expm1(jnp.cumsum(jax.nn.log_sigmoid(-logits),-1))
+    scores=cumulative.mean(-2)+cfg.kappa*cumulative.std(-2)
+    return scores.mean(-1)
+
+
+@jax.jit
+def q_score(q,x,a):
+    return jax.vmap(lambda p:mlp(p,jnp.concatenate((x,a),-1)))(q)[...,0].min(0)
+
+
+# Controlled continuous-state stochastic process. Overheat is a nonterminal
+# safety event (analogue of near-miss), not a reward penalty. Thermal inertia
+# couples today's actions to future states. The process always completes at T.
+def reset(key,n,cfg):
+    keys=jax.random.split(key,3)
+    temp=jax.random.uniform(keys[0],(n,),minval=.25,maxval=.55)
+    ambient=jax.random.uniform(keys[1],(n,),minval=-1.,maxval=1.)
+    demand=jax.random.uniform(keys[2],(n,),minval=.8,maxval=1.2)
+    return jnp.stack((temp,ambient,demand,jnp.full(n,.55),jnp.full(n,.25),jnp.zeros(n)),-1)
+
+
+def transition(x,a,noise,cfg):
+    production=(a[...,0]+1)/2; cooling=(a[...,1]+1)/2
+    temp=.90*x[...,0]+.12*production-.10*cooling+.004*x[...,1]+.020*noise
+    temp=jnp.clip(temp,-.2,1.6)
+    reward=x[...,2]*production-.35*cooling-.02*(production-x[...,3])**2
+    event=temp>.64
+    nx=jnp.stack((temp,x[...,1],x[...,2],production,cooling,x[...,5]+1/cfg.episode_steps),-1)
+    return nx,reward,event
+
+
+@partial(jax.jit,static_argnames=('cfg','n'))
+def rollout(actor,key,cfg,n):
+    k0,ka,ke=jax.random.split(key,3);x=reset(k0,n,cfg)
+    noises=jax.random.normal(ka,(cfg.episode_steps,n,2));process=jax.random.normal(ke,(cfg.episode_steps,n))
+    def step(x,inp):
+        z,noise=inp;a=flow(actor,x,z,cfg);nx,r,e=transition(x,a,noise,cfg)
+        return nx,(x,a,r,e)
+    _,(x,a,r,e)=jax.lax.scan(step,x,(noises,process))
+    return dict(x=x,a=a,reward=r,event=e)
+
+
+@partial(jax.jit,static_argnames=('cfg',))
+def branch_rollout(actor,x,actions,key,cfg):
+    """First intervention followed by the SAME frozen Raw; CRN within parent.
+
+    Returns all rewards/events/active masks, not oracle event probabilities.
+    Each sampled state starts at its actual episode age. Safe completion absorbs
+    future hazard only after the process's true finite terminal time.
+    """
+    b,m,_=actions.shape
+    xx=jnp.broadcast_to(x[:,None,:],(b,m,6))
+    ka,ke=jax.random.split(key)
+    noise=jax.random.normal(ka,(cfg.episode_steps,b,2))
+    process=jax.random.normal(ke,(cfg.episode_steps,b))
+    remaining=cfg.episode_steps-jnp.rint(x[:,5]*cfg.episode_steps).astype(jnp.int32)
+    def step(xx,inp):
+        j,z,w=inp
+        zz=jnp.broadcast_to(z[:,None,:],actions.shape)
+        a=jax.lax.cond(j==0,lambda _:actions,lambda _:flow(actor,xx,zz,cfg),operand=None)
+        nx,r,e=transition(xx,a,w[:,None],cfg)
+        alive=j<remaining[:,None]
+        return jnp.where(alive[...,None],nx,xx),(jnp.where(alive,r,0),e&alive,alive)
+    _,(r,e,active)=jax.lax.scan(step,xx,(jnp.arange(cfg.episode_steps),noise,process))
+    ret=(r*cfg.gamma**jnp.arange(cfg.episode_steps)[:,None,None]).sum(0)
+    within=(jnp.arange(cfg.episode_steps)[:,None,None]<cfg.horizon)&e
+    has=within.any(0);d=jnp.argmax(within,axis=0)+1
+    observed=jnp.where(has,d,cfg.horizon)
+    # Every tail is truly observed to terminal, no arbitrary censor-to-safe.
+    return dict(returns=ret,has_event=has,event_time=d,observed=observed,reward=r,event=e,active=active)
+
+
+def collect(state,cfg,round_index):
+    k1,k2,k3,k4=jax.random.split(jax.random.fold_in(jax.random.PRNGKey(cfg.seed+701),round_index),4)
+    logs=rollout(state['actor'],k1,cfg,cfg.parents)
+    # One age assigned per independent parent BEFORE seeing any outcomes.
+    ages=np.arange(cfg.parents)%cfg.episode_steps
+    x=logs['x'][ages,np.arange(cfg.parents)]
+    noises=jax.random.normal(k2,(cfg.parents,cfg.branch_actions,2))
+    xx=jnp.broadcast_to(x[:,None,:],(cfg.parents,cfg.branch_actions,6))
+    raw=flow(state['actor'],xx,noises,cfg)
+    uniform=jax.random.uniform(k3,raw.shape,minval=-.96,maxval=.96)
+    actions=jnp.where((jnp.arange(cfg.branch_actions)<cfg.branch_actions//2)[None,:,None],raw,uniform)
+    labels=branch_rollout(state['actor'],x,actions,k4,cfg)
+    boot=np.random.default_rng(cfg.seed*1000+round_index).poisson(1,(cfg.parents,cfg.heads)).astype(np.float32)
+    data=dict(x=x,actions=actions,returns=labels['returns'],has_event=labels['has_event'],event_time=labels['event_time'],observed=labels['observed'],weights=jnp.asarray(boot))
+    return data,logs,labels
+
+
+def risk_loss(p,prior,b,cfg,blind=False):
+    x=jnp.broadcast_to(b['x'][:,None,:],b['actions'].shape[:-1]+(6,))
+    a=jnp.zeros_like(b['actions']) if blind else b['actions']
+    logits=hazard_logits(p,prior,x,a,cfg)
+    bins=jnp.arange(1,cfg.horizon+1)
+    event=b['has_event'][...,None,None]
+    d=b['event_time'][...,None,None]
+    surv=bins<=jnp.where(event,d-1,b['observed'][...,None,None])
+    losses=jnp.sum(jnp.where(surv,jax.nn.softplus(logits),0.)+jnp.where(event&(bins==d),jax.nn.softplus(-logits),0.),-1)
+    weights=b['weights'][:,None,:]
+    counts=weights.sum((0,1))*b['actions'].shape[1]
+    per_head=(losses*weights).sum((0,1))/jnp.maximum(counts,1)
+    return jnp.where(counts>0,per_head,0.).sum()/jnp.maximum((counts>0).sum(),1)
+
+
+def q_loss(p,b,contrast=True):
+    x=jnp.broadcast_to(b['x'][:,None,:],b['actions'].shape[:-1]+(6,))
+    q=jax.vmap(lambda pp:mlp(pp,jnp.concatenate((x,b['actions']),-1)))(p)[...,0]
+    y=b['returns'][None]
+    # Same-state return contrasts expose the action signal otherwise drowned by V(s).
+    mean_q=q.mean(-1,keepdims=True);mean_y=y.mean(-1,keepdims=True)
+    return jnp.mean(((q-mean_q)-(y-mean_y))**2)+.1*jnp.mean((mean_q-mean_y)**2) if contrast else jnp.mean((q-y)**2)
+
+
+@partial(jax.jit,static_argnames=('cfg','train_risk','train_q','blind','contrast'))
+def fit_critics(state,data,cfg,train_risk=True,train_q=True,blind=False,contrast=True):
+    def step(carry,_):
+        rp,ro,qp,qo,key=carry;key,k=jax.random.split(key)
+        ix=jax.random.randint(k,(cfg.batch_parents,),0,len(data['x']))
+        b=jax.tree.map(lambda v:v[ix],data)
+        rl,rg=jax.value_and_grad(risk_loss)(rp,state['prior'],b,cfg,blind)
+        ql,qg=jax.value_and_grad(q_loss)(qp,b,contrast)
+        if train_risk:rp,ro,rn=adam(rp,rg,ro,cfg.lr,b['weights'].sum(0)>0)
+        else:rn=jnp.array(0.)
+        if train_q:qp,qo,qn=adam(qp,qg,qo,cfg.lr)
+        else:qn=jnp.array(0.)
+        return (rp,ro,qp,qo,key),jnp.array([rl,ql,rn,qn])
+    (rp,ro,qp,qo,key),logs=jax.lax.scan(step,(state['risk'],state['risk_opt'],state['q'],state['q_opt'],state['key']),None,length=cfg.critic_steps)
+    return dict(state,risk=rp,risk_opt=ro,q=qp,q_opt=qo,key=key),logs
+
+
+def pstar(q,u,cfg,mode='full'):
+    """KL-regularized target on current-Raw empirical particles.
+
+    V7 can retain terminal U plus its time average and remove the hinge dead zone.
+    The risk utility and penalty are serialized in Config. This soft objective
+    is NOT the historical hard-gate constraint or a per-action certificate.
+    No std normalization, percentile clipping, ESS gate, or mass outside p-star.
+    """
+    q,u=np.asarray(q,float),np.asarray(u,float)
+    if q.shape!=u.shape or q.ndim!=2 or not np.isfinite(q).all() or not np.isfinite(u).all():
+        raise ValueError('Finite equally shaped [state,candidate] Q/U required')
+    if mode=='no_q':q=np.zeros_like(q)
+    risk=(u if cfg.risk_penalty=='absolute' else np.maximum(u-cfg.epsilon,0.)) if mode!='no_risk' else np.zeros_like(u)
+    if mode=='no_reshape':return np.full_like(q,1/q.shape[-1])
+    logits=(q-cfg.risk_price*risk)/cfg.temperature
+    logits-=logits.max(-1,keepdims=True)
+    weights=np.exp(np.clip(logits,-700,0));weights/=weights.sum(-1,keepdims=True)
+    return weights
+
+
+def target_bank(state,data,cfg,round_index,mode='full',blind=False):
+    key=jax.random.fold_in(jax.random.PRNGKey(cfg.seed+911),round_index)
+    x=data['x'];z=jax.random.normal(key,(len(x),cfg.particles,2));xx=jnp.broadcast_to(x[:,None,:],(len(x),cfg.particles,6))
+    a=np.asarray(flow(state['actor'],xx,z,cfg));q=np.asarray(q_score(state['q'],xx,a))
+    u,mean,std=map(np.asarray,risk_score(state['risk'],state['prior'],xx,jnp.zeros_like(a) if blind else a,cfg))
+    temporal=np.asarray(temporal_risk_score(state['risk'],state['prior'],xx,jnp.zeros_like(a) if blind else a,cfg))
+    readout='terminal' if mode=='terminal_risk' else cfg.risk_readout
+    priority=u if readout=='terminal' else temporal if readout=='time' else u+temporal
+    p=pstar(q,priority,cfg,mode)
+    rng=np.random.default_rng(cfg.seed+round_index*991)
+    targets=[];indices=[];perms=[]
+    for i in range(len(x)):
+        # Systematic categorical sampling preserves the p-star marginal in expectation.
+        ids=np.searchsorted(np.cumsum(p[i]),(np.arange(cfg.particles)+rng.random())/cfg.particles).clip(0,cfg.particles-1)
+        ends=a[i,ids]
+        perm=linear_sum_assignment(((a[i,:,None,:]-ends[None,:,:])**2).sum(-1))[1]
+        targets.append(ends[perm]);indices.append(ids);perms.append(perm)
+    return dict(x=np.asarray(x),noise=np.asarray(z),target=np.asarray(targets),old_actions=a,q=q,u=u,mean=mean,std=std,risk_priority=priority,p=p,indices=np.array(indices),permutations=np.array(perms))
+
+
+def actor_loss(actor,b,cfg):
+    x=jnp.broadcast_to(b['x'][:,None,:],b['noise'].shape[:-1]+(6,))
+    actions=flow(actor,x,b['noise'],cfg)
+    return jnp.mean(jnp.sum((actions-b['target'])**2,-1))
+
+
+@partial(jax.jit,static_argnames=('cfg',))
+def fit_actor(state,bank,cfg,lr_scale=1.):
+    def step(carry,_):
+        p,opt,key=carry;key,k=jax.random.split(key)
+        ids=jax.random.randint(k,(cfg.batch_parents,),0,len(bank['x']))
+        b=jax.tree.map(lambda v:v[ids],bank)
+        loss,g=jax.value_and_grad(actor_loss)(p,b,cfg)
+        p,opt,norm=adam(p,g,opt,cfg.actor_lr*lr_scale)
+        return (p,opt,key),jnp.array([loss,norm])
+    (p,opt,key),logs=jax.lax.scan(step,(state['actor'],state['actor_opt'],state['key']),None,length=cfg.actor_steps)
+    return dict(state,actor=p,actor_opt=opt,key=key),logs
+
+
+def evaluate(state,cfg,seed):
+    log=rollout(state['actor'],jax.random.PRNGKey(seed),cfg,cfg.evaluation_parents)
+    r=np.asarray(log['reward']);events=np.asarray(log['event']).any(0)
+    prod=((np.asarray(log['a'])[...,0]+1)/2).sum(0)
+    return dict(return_mean=float(r.sum(0).mean()),discounted_return_mean=float((r*cfg.gamma**np.arange(cfg.episode_steps)[:,None]).sum(0).mean()),
+        event_rate=float(events.mean()),progress_mean=float(prod.mean()),success_rate=float(((prod>=40)&~events).mean()),task_completion_rate=float((prod>=40).mean()),
+        production_mean=float(prod.mean()/cfg.episode_steps),cooling_mean=float(((np.asarray(log['a'])[...,1]+1)/2).mean())),log
+
+
+def fit_current_critics(state,data,cfg,continuation_hash,**kwargs):
+    """Host-side continuation contract shared by the runner and unit tests."""
+    if continuation_hash != digest(state['actor']):
+        raise ValueError('Labels belong to another continuation actor; recollect')
+    return fit_critics(state,data,cfg,**kwargs)
+
+
+def update_actor(state,bank,cfg,lr_scale=1.):
+    """An exact self-target is a no-op even with inherited Adam momentum."""
+    x=jnp.broadcast_to(bank['x'][:,None,:],bank['noise'].shape[:-1]+(6,))
+    before=flow(state['actor'],x,bank['noise'],cfg)
+    if np.array_equal(np.asarray(before),np.asarray(bank['target'])):
+        return state,jnp.zeros((0,2))
+    return fit_actor(state,bank,cfg,lr_scale)
+
+
+@partial(jax.jit,static_argnames=('cfg',))
+def fit_direct_score(state,bank,cfg,lr_scale=1.):
+    """A trained no-p-star control: directly maximize the SAME learned Q-risk score.
+
+    Critics are fixed during actor optimization. This is an ablation, not an
+    extra controller or prediction module in the full method.
+    """
+    def step(carry,_):
+        actor,opt,key=carry;key,k=jax.random.split(key)
+        ids=jax.random.randint(k,(cfg.batch_parents,),0,len(bank['x']))
+        x=bank['x'][ids];noise=bank['noise'][ids]
+        xx=jnp.broadcast_to(x[:,None,:],noise.shape[:-1]+(6,))
+        def objective(p):
+            a=flow(p,xx,noise,cfg)
+            q=q_score(state['q'],xx,a)
+            u=differentiable_priority(state['risk'],state['prior'],xx,a,cfg)
+            risk=u if cfg.risk_penalty=='absolute' else jax.nn.relu(u-cfg.epsilon)
+            return -(q-cfg.risk_price*risk).mean()
+        loss,g=jax.value_and_grad(objective)(actor)
+        actor,opt,norm=adam(actor,g,opt,cfg.actor_lr*lr_scale)
+        return (actor,opt,key),jnp.array([loss,norm])
+    (actor,opt,key),logs=jax.lax.scan(step,(state['actor'],state['actor_opt'],state['key']),None,length=cfg.actor_steps)
+    return dict(state,actor=actor,actor_opt=opt,key=key),logs
+
+
+@partial(jax.jit,static_argnames=('cfg',))
+def differentiable_priority(train,prior,x,a,cfg):
+    """Same forward Risk score, bounded std derivative at zero variance.
+
+    Only the direct-gradient CONTROL needs this; full p-star fitting does not
+    differentiate through its frozen Risk. No change to ensemble forward U.
+    """
+    logits=hazard_logits(train,prior,x,a,cfg)
+    f=-jnp.expm1(jnp.cumsum(jax.nn.log_sigmoid(-logits),-1))
+    mean=f.mean(-2);var=f.var(-2)
+    exact=jnp.sqrt(var);smooth=jnp.sqrt(jnp.maximum(var,1e-12))
+    std=jax.lax.stop_gradient(exact)+(smooth-jax.lax.stop_gradient(smooth))
+    u=mean+cfg.kappa*std
+    return u[...,-1] if cfg.risk_readout=='terminal' else u.mean(-1) if cfg.risk_readout=='time' else u[...,-1]+u.mean(-1)

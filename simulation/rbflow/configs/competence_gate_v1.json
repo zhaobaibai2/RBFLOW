@@ -1,0 +1,19 @@
+{
+  "schema": "rbflow-competence-gate-v1",
+  "version": "capability-v1-user-approved-70-20-20",
+  "families": ["clear", "brake", "cut_in", "dense", "occlusion", "merge"],
+  "teacher_expected_parents_per_family": 50,
+  "foundation_expected_parents_per_family": 64,
+  "min_success_rate": 0.7,
+  "max_collision_rate": 0.2,
+  "max_offroad_rate": 0.2,
+  "offroad_ceiling_exclusive": true,
+  "threshold_authority": "User explicitly replaced proposed 80/10/10 with success >=70%, collision <=20%, offroad <20% before the complete competence aggregation",
+  "confidence_level": 0.95,
+  "gate_uses": "complete-batch per-family empirical rates; Wilson intervals reported, not substituted for this fixed operational rule",
+  "progress_definition": "sum of signed forward displacement in metres from reward_components.progress; descriptive, no cross-topology normalization assumed",
+  "registration_timing": "added after expert collection finished, before complete competence aggregation and before any foundation training; not ex ante scientific preregistration",
+  "known_before_registration": "partial clear successes and some native expert collisions were already observed",
+  "scope": "minimum operational teacher/foundation capability, not method safety qualification or G1-G6 admission",
+  "failure_action": "hold foundation after teacher failure; hold Risk/RB-Flow after raw foundation failure; never discard trajectories or silently switch teacher"
+}

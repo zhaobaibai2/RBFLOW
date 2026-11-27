@@ -1,0 +1,84 @@
+{
+  "schema": "rbflow-unified-312d-v1",
+  "branch": "refactor/unified-rbflow-202611",
+  "families": [
+    "normal",
+    "follow_brake",
+    "cut_in",
+    "yield_recover"
+  ],
+  "seeds": [
+    9109,
+    9203,
+    9301
+  ],
+  "variants": {
+    "rbflow": {
+      "canonical": "RBFlow",
+      "uses_risk": true,
+      "permute_risk": false,
+      "greedy_target": false,
+      "actor_update": "endpoint_mmd"
+    },
+    "q_only": {
+      "canonical": "Q_only",
+      "uses_risk": false,
+      "permute_risk": false,
+      "greedy_target": false,
+      "actor_update": "endpoint_mmd"
+    },
+    "mismatch": {
+      "canonical": "Mismatch",
+      "uses_risk": true,
+      "permute_risk": true,
+      "greedy_target": false,
+      "actor_update": "endpoint_mmd"
+    },
+    "greedy": {
+      "canonical": "Greedy",
+      "uses_risk": true,
+      "permute_risk": false,
+      "greedy_target": true,
+      "actor_update": "endpoint_mmd"
+    },
+    "wcfm": {
+      "canonical": "Weighted_CFM",
+      "uses_risk": true,
+      "permute_risk": false,
+      "greedy_target": false,
+      "actor_update": "weighted_cfm"
+    }
+  },
+  "locked_hyperparameters": {
+    "obs_dim": 312,
+    "horizon": 40,
+    "control_dt_s": 0.05,
+    "survival_heads": 5,
+    "risk_readout": "terminal",
+    "candidates_N": 64,
+    "continuation_samples_Kc": 4,
+    "batch_parents_B": 128,
+    "temperature_eta": 1.0,
+    "trust_radius_rho": 0.03,
+    "flow_solver": "rk4",
+    "flow_solver_steps": 32,
+    "gamma": 0.99,
+    "train_steps": 1000000,
+    "replay_capacity": 100000,
+    "updates_per_transition": 0.25,
+    "actor_every_critic_updates": 384,
+    "inner_steps": 256,
+    "exploration_fraction": 0.25
+  },
+  "manifest_contract": {
+    "relative_path": "code/RBflow/scenarios/task_scenarios_v1/cohort_20261004_integration/manifest.json",
+    "manifest_file_sha256": "c576160f58fec1c2337de72092d24a7239f469d58c4d0660f34fc11821828c6e",
+    "train_n": 800,
+    "dev_n": 80,
+    "test_id_n": 160,
+    "test_ood_n": 30,
+    "dev_scenario_list_sha256": "31d95af3af32d8c19f3d278b45f14fa71a2d0eb13db21344bbb7542bde82abfd",
+    "test_id_scenario_list_sha256": "c9590b754889678d40239949ddb295be9b175a00e1338b1f53f3996b1ee651f7",
+    "test_ood_scenario_list_sha256": "c1bb3a7f8cade3885b5dbdb05c987dc50b5e60fddb4ed934c4618d30cbbb4c58"
+  }
+}

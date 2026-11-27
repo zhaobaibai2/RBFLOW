@@ -1,0 +1,21 @@
+# Core scientific stack
+numpy>=1.24.0
+scipy>=1.10.0
+matplotlib>=3.7.0
+pandas>=2.0.0
+pillow>=10.0.0
+pyyaml>=6.0
+tqdm>=4.65.0
+
+# Simulation training & evaluation (MetaDrive + JAX/Flax/Optax)
+# For CUDA GPU, install jax[cuda12] matching your local CUDA toolkit:
+#   pip install -U "jax[cuda12]"
+jax>=0.4.25
+flax>=0.8.0
+optax>=0.1.9
+metadrive-simulator>=0.4.2
+gymnasium>=0.29.0
+
+# Real-vehicle onboard controller (Jetson Orin Static CUDA Graphs)
+torch>=2.1.0
+scikit-learn>=1.3.0

@@ -1,0 +1,20 @@
+{
+  "dt": 0.05,
+  "horizon": 10,
+  "prediction_repeat": 1,
+  "control_knots": 3,
+  "wheelbase": 2.7,
+  "max_steer_rad": 0.48,
+  "acceleration": 3.0,
+  "braking": 6.0,
+  "target_speed": 12.0,
+  "lane_margin": 0.25,
+  "obstacle_margin": 0.5,
+  "default_lane_half_width": 1.75,
+  "ego_half_length": 2.4,
+  "ego_half_width": 1.0,
+  "cbf_gamma": 0.2,
+  "headway_s": 0.6,
+  "standstill_gap": 3.0,
+  "solver_iterations": 20
+}

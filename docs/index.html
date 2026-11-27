@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RBFlow — Risk-Balanced Flow-Matching Control for Autonomous Vehicles</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --text: #1a202c;
+      --muted: #4a5568;
+      --navy: #2b4c7e;
+      --teal: #0d8a74;
+      --red: #d64538;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Times New Roman", Georgia, serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    .container { max-width: 1120px; margin: 0 auto; padding: 32px 20px 64px; }
+    header { text-align: center; margin-bottom: 32px; }
+    h1 { font-size: 2.05rem; margin: 0 0 12px; line-height: 1.25; }
+    .authors { font-size: 1.05rem; color: var(--muted); margin-bottom: 6px; }
+    .affil { font-size: 0.95rem; color: var(--muted); margin-bottom: 18px; }
+    .btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+    .btn {
+      display: inline-block; padding: 8px 16px; border-radius: 999px;
+      text-decoration: none; font-family: system-ui, sans-serif; font-size: 0.9rem; font-weight: 600;
+      border: 1px solid var(--navy); color: var(--navy); background: #fff;
+    }
+    .btn.primary { background: var(--navy); color: #fff; }
+    .btn:hover { opacity: 0.88; }
+    .section {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 24px; margin-bottom: 24px;
+    }
+    h2 { margin-top: 0; font-size: 1.4rem; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; }
+    .video-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px;
+    }
+    .vcard {
+      border: 1px solid #d6dfe8; border-radius: 10px; overflow: hidden; background: #fbfdff;
+    }
+    .vcard video { width: 100%; display: block; background: #0f172a; }
+    .vcard .cap { padding: 12px 14px; font-size: 0.92rem; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 4px;
+      font-family: system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; margin-bottom: 6px;
+    }
+    .b1 { background: #e7eef8; color: var(--navy); }
+    .b2 { background: #e2f4f0; color: var(--teal); }
+    .b3 { background: #fdf4f3; color: var(--red); }
+    img.fig { width: 100%; height: auto; border-radius: 6px; border: 1px solid #e2e8f0; }
+    .metrics {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px; margin-top: 16px;
+    }
+    .mcard {
+      background: #edf2f8; border: 1px solid #c9d6e6; border-radius: 8px;
+      padding: 12px; text-align: center;
+    }
+    .mcard .val { font-size: 1.5rem; font-weight: 700; color: var(--navy); }
+    .mcard .lbl { font-size: 0.85rem; color: var(--muted); font-family: system-ui, sans-serif; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Risk-Balanced Flow-Matching Control for Autonomous Vehicles Under Compound Traffic Conflicts</h1>
+      <div class="authors">
+        Zhiqiang Zuo<sup>*</sup>, Chongyang Zhao, Zheng Li, Yijing Wang, Haoyu Wang, and Peng Li
+      </div>
+      <div class="affil">Tianjin University &bull; IEEE Transactions on Industrial Electronics (Under Review / Submission Companion)</div>
+      <div class="btns">
+        <a class="btn primary" href="https://github.com/zhaobaibai2/RBFLOW">GitHub Repository</a>
+        <a class="btn" href="https://github.com/zhaobaibai2/RBFLOW/tree/main/real_vehicle/data">Real-Vehicle Data (7 Trials)</a>
+        <a class="btn" href="https://github.com/zhaobaibai2/RBFLOW/tree/main/checkpoints">Pretrained Checkpoints</a>
+        <a class="btn" href="https://github.com/zhaobaibai2/RBFLOW/releases">Release Downloads</a>
+      </div>
+    </header>
+
+    <div class="section">
+      <h2>Real-Vehicle Closed-Loop Demonstrations (10.0 Hz Jetson Orin, Shield-Free)</h2>
+      <p>All three campus scenarios run the <strong>exact same unified RBFlow controller</strong> (<code>&beta; = 18</code>, <code>N = 64</code>, 16-step Endpoint-MMD inside a <strong>58.6 ms Static CUDA Graph</strong>) tracking a pure-tracking 10 Hz MPC with all CBF and obstacle-avoidance shields disabled.</p>
+      <div class="video-grid">
+        <div class="vcard">
+          <video controls autoplay loop muted playsinline preload="metadata">
+            <source src="https://raw.githubusercontent.com/zhaobaibai2/RBFLOW/main/assets/videos/scenario1_static_bypass.mp4" type="video/mp4" />
+          </video>
+          <div class="cap">
+            <span class="badge b1">Scenario I</span><br />
+            <strong>Static Obstacle Bypass (Trial I-1*)</strong><br />
+            Zero-intervention left bypass &amp; lane return around a blocked lane (<code>d_min = 1.98 m</code>, risk <code>0.882 &rarr; 0.033</code>, MMD<sup>2</sup> <code>&minus;75.2%</code>).
+          </div>
+        </div>
+        <div class="vcard">
+          <video controls autoplay loop muted playsinline preload="metadata">
+            <source src="https://raw.githubusercontent.com/zhaobaibai2/RBFLOW/main/assets/videos/scenario2_dynamic_crossing.mp4" type="video/mp4" />
+          </video>
+          <div class="cap">
+            <span class="badge b2">Scenario II</span><br />
+            <strong>Dynamic Pedestrian Crossing (Trial II-1*)</strong><br />
+            Smooth in-lane yielding brake without lateral swerve while pedestrian crosses, then autonomous cruise resumption (<code>d_min = 2.63 m</code>, risk <code>0.681 &rarr; 0.059</code>).
+          </div>
+        </div>
+        <div class="vcard">
+          <video controls autoplay loop muted playsinline preload="metadata">
+            <source src="https://raw.githubusercontent.com/zhaobaibai2/RBFLOW/main/assets/videos/scenario3_compound_cyclist.mp4" type="video/mp4" />
+          </video>
+          <div class="cap">
+            <span class="badge b3">Scenario III</span><br />
+            <strong>Compound Halted Pedestrian + Overtaking Cyclist (Trial III-1*)</strong><br />
+            Mid-bypass abort to full emergency stop (<code>v = 0.00 m/s</code>) as cyclist intrudes into left corridor, then seamless left bypass recovery once clear (risk <code>0.948 &rarr; 0.074</code>, MMD<sup>2</sup> <code>&minus;84.1%</code>).
+          </div>
+        </div>
+      </div>
+
+      <div class="metrics">
+        <div class="mcard"><div class="val">88.52% / 92.96%</div><div class="lbl">Unseen Hard-OOD SSR (1M / 500k)</div></div>
+        <div class="mcard"><div class="val">0.9694 / 0.0112</div><div class="lbl">1.0 s Survival AUROC / ECE</div></div>
+        <div class="mcard"><div class="val">7 / 7 Safe</div><div class="lbl">Real-Vehicle Trials (1,941 fr., 0 Fallbacks)</div></div>
+        <div class="mcard"><div class="val">58.6 ms (34.8&times;)</div><div class="lbl">Jetson Orin 10.0 Hz Static CUDA Graph</div></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>RBFlow Framework Architecture</h2>
+      <img class="fig" src="https://raw.githubusercontent.com/zhaobaibai2/RBFLOW/main/assets/figures/fig01_rbflow_framework.png" alt="RBFlow Architecture" />
+    </div>
+  </div>
+</body>
+</html>

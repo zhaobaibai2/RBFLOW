@@ -1,0 +1,93 @@
+"""Backtrack optimizer proposals, not policies selected by evaluation outcomes.
+
+Every proposal starts with the identical actor, Adam state and RNG. The accepted
+state is an actual optimizer trajectory at its recorded learning rate. The only
+acceptance quantity is actual endpoint motion on the training bank: no reward,
+event labels, validation trajectory, Risk oracle or external driving controller.
+Extra rejected-gradient work is retained and charged, not called free compute.
+"""
+from __future__ import annotations
+import numpy as np
+
+MAX_ENDPOINT_RMS = 0.025
+MAX_ATTEMPTS = 8
+WARMUP_ROUNDS = 16
+WARMUP_ENDPOINT_RMS = 0.05
+
+
+def limit_for_round(round_index):
+    if type(round_index) is not int or round_index < 0:
+        raise ValueError('Explicit nonnegative zero-based training round required')
+    return WARMUP_ENDPOINT_RMS if round_index < WARMUP_ROUNDS else MAX_ENDPOINT_RMS
+
+
+def endpoint_motion(reference, candidate):
+    ref, new = np.asarray(reference), np.asarray(candidate)
+    if ref.shape != new.shape or ref.ndim != 3 or not ref.size:
+        raise ValueError('Expected equal nonempty [parent,noise,action] endpoints')
+    if not np.isfinite(ref).all() or not np.isfinite(new).all():
+        raise FloatingPointError('Nonfinite endpoint proposal')
+    parent_rms = np.sqrt(np.square(new-ref).sum(-1).mean(-1))
+    return float(parent_rms.max()), float(np.sqrt(np.square(parent_rms).mean()))
+
+
+def backtrack(state, base_scale, propose, endpoints, digest, *,
+              max_rms=MAX_ENDPOINT_RMS, max_attempts=MAX_ATTEMPTS):
+    if not np.isfinite(base_scale) or base_scale <= 0:
+        raise ValueError('Positive finite base learning-rate scale required')
+    if not np.isfinite(max_rms) or max_rms <= 0 or type(max_attempts) is not int or max_attempts < 1:
+        raise ValueError('Invalid endpoint motion budget')
+    # Always the CURRENT actor, including the frozen-target control.
+    reference = np.asarray(endpoints(state))
+    before = digest(state)
+    rows, trial_logs = [], []
+    for index in range(max_attempts):
+        scale = base_scale/(2**index)
+        candidate, logs = propose(state, scale)
+        if digest(state) != before:
+            raise AssertionError('Proposal mutated its initial actor/optimizer/RNG')
+        log = np.asarray(logs)
+        if log.ndim != 2 or log.shape[-1] != 2 or not np.isfinite(log).all():
+            raise FloatingPointError('Invalid optimizer trial log')
+        maximum, rms = endpoint_motion(reference, endpoints(candidate))
+        accepted = maximum <= max_rms
+        rows.append(dict(attempt=index+1, scale=scale, endpoint_max_rms=maximum,
+                         endpoint_global_rms=rms, gradient_updates=len(log),
+                         actor_hash=digest(candidate['actor']), accepted=accepted))
+        trial_logs.append(log)
+        if accepted:
+            trace = dict(rule='training-endpoint-max-parent-rms-v1', limit=max_rms,
+                         max_attempts=max_attempts, reference_actor=digest(state['actor']),
+                         attempts=rows, attempted_gradient_updates=sum(x['gradient_updates'] for x in rows),
+                         applied_gradient_updates=len(log), trial_logs=trial_logs)
+            return candidate, logs, scale, trace
+    raise RuntimeError('Endpoint backtracking exhausted: '+repr(rows))
+
+
+def validate_trace(trace, trials, applied_logs, *, reference_actor, base_scale,
+                   limit=MAX_ENDPOINT_RMS, max_attempts=MAX_ATTEMPTS):
+    """Independent receipt/log consistency checks; not an efficacy verdict."""
+    rows = trace['attempts']
+    if (trace['rule'] != 'training-endpoint-max-parent-rms-v1' or trace['limit'] != limit or
+            trace['max_attempts'] != max_attempts or trace['reference_actor'] != reference_actor):
+        raise ValueError('Wrong endpoint guard registration/reference')
+    if not 1 <= len(rows) <= max_attempts or set(trials) != {f'trial_{i}' for i in range(len(rows))}:
+        raise ValueError('Missing/extra optimizer trial')
+    for index, row in enumerate(rows):
+        logs = np.asarray(trials[f'trial_{index}'])
+        if logs.ndim != 2 or logs.shape[-1] != 2 or not np.isfinite(logs).all():
+            raise ValueError('Invalid saved optimizer trial')
+        if row['attempt'] != index+1 or row['scale'] != base_scale/2**index:
+            raise ValueError('Optimizer backtracking scale drift')
+        if row['gradient_updates'] != len(logs) or row['accepted'] != (index == len(rows)-1):
+            raise ValueError('Optimizer trial cost/acceptance drift')
+        motion = row['endpoint_max_rms']
+        if not np.isfinite(motion) or motion < 0 or (motion <= limit) != row['accepted']:
+            raise ValueError('Endpoint limit violated or unused acceptable trial')
+    if not np.array_equal(trials[f'trial_{len(rows)-1}'], applied_logs):
+        raise ValueError('Accepted Adam log does not match trial')
+    if trace['applied_gradient_updates'] != len(applied_logs):
+        raise ValueError('Applied update cost mismatch')
+    if trace['attempted_gradient_updates'] != sum(len(v) for v in trials.values()):
+        raise ValueError('Rejected gradients were not charged')
+    return trace['attempted_gradient_updates']

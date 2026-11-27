@@ -1,0 +1,10 @@
+{
+  "hidden": 128,
+  "horizon": 40,
+  "heads": 5,
+  "candidates": 16,
+  "actor_candidates": 32,
+  "nfe": 8,
+  "event_version": "post-action-collision-offroad-perceived-top3-ttc-v51-boundary-v2",
+  "observation_version": "two-24d-frames-plus-validity-v51-boundary-v2"
+}

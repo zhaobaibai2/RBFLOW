@@ -1,0 +1,54 @@
+{
+  "schema": "risk-baselines-sources-v1",
+  "checked_date": "2026-10-06",
+  "base_commit": "59d3ecb59f1ae9625cf8b196a611c0166f43634e",
+  "implementations": [
+    {
+      "id": "FCSRL_TD3_LAG",
+      "paper": "Feasibility Consistent Representation Learning for Safe Reinforcement Learning",
+      "venue": "ICML 2024",
+      "paper_url": "https://arxiv.org/abs/2405.11718",
+      "author_repository": "https://github.com/czp16/FCSRL",
+      "commit": "d882b91054d52c7a63a18a21f7db67bbbed82b63",
+      "source_paths": ["fcsrl/agent/td3_lag_repr.py", "fcsrl/network/representation.py", "fcsrl/utils/solver.py", "hyper_params/TD3Repr_Lag.yaml"],
+      "license": "Apache-2.0",
+      "local": ["td3.py", "networks.py"],
+      "status": "Task V1 JAX adaptation, not run",
+      "notable_behavior": "Published optimizer includes encoder zs/zsa only despite computing auxiliary head/projection losses; default preserves this; train_auxiliary_heads=true is a separately identified modification."
+    },
+    {
+      "id": "FISOR",
+      "paper": "Safe Offline Reinforcement Learning with Feasibility-Guided Diffusion Model",
+      "venue": "ICLR 2024",
+      "paper_url": "https://arxiv.org/abs/2401.10700",
+      "author_repository": "https://github.com/ZhengYinan-AIR/FISOR",
+      "commit": "2097e8bbc96ef49183f22cb2a1b05948b5859ec0",
+      "source_paths": ["jaxrl5/agents/fisor/fisor.py", "jaxrl5/networks/diffusion.py"],
+      "license": "No repository LICENSE found in inspected master tree; no upstream files redistributed",
+      "local": ["fisor.py"],
+      "status": "Independent JAX algorithm implementation informed by paper and public author source; not an official or parity-tested reproduction"
+    }
+  ],
+  "research_only_not_ported": [
+    {
+      "name": "RiskDiffuser",
+      "author_repository": "https://github.com/YQ-097/RiskDiffuser",
+      "paper": "RiskDiffuser: Continuous risk conditioning for diffusion planning in autonomous driving",
+      "year": 2026,
+      "reason": "nuPlan future-trajectory planner with a learned scene encoder, future-risk teacher and continuous risk condition. Not equivalent to a two-dimensional current-action actor. No replacement labelled RiskDiffuser is silently provided."
+    },
+    {
+      "name": "SafeDiffuser",
+      "venue": "ICLR 2025",
+      "website": "https://safediffuser.github.io/safediffuser/",
+      "reason": "CBF constraints in the diffusion process require a specified model/barrier and trajectory interface; the generic Task V1 hazard is not such a certificate."
+    }
+  ],
+  "existing_baselines": {
+    "repository": "zhaobaibai2/paper_TITS",
+    "ref": "04f6d87e59ec554c00e626f3109f9b9253676d6e",
+    "index": "RBFLOW-V4/baseline/METHODS.md",
+    "methods": ["DASAC", "SAC", "CFM", "SafeCFM", "SAC-LAG", "MPC", "CBF"],
+    "warning": "Historical protocols are separate. SafeCFM is a prediction-correction adaptation, not confirmed to be the user's remembered RiskDiffuser port."
+  }
+}

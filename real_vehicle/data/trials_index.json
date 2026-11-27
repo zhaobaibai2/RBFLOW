@@ -1,0 +1,79 @@
+[
+  {
+    "trial_id": "I-1*",
+    "run_dir": "20261126_195905_live_VOFLLW",
+    "description": "Scenario I: Static Obstacle Bypass (Representative Video & Fig. 8a)",
+    "frames": 344,
+    "files": [
+      "telemetry.csv",
+      "frames.jsonl.gz",
+      "run_config.json"
+    ]
+  },
+  {
+    "trial_id": "I-2",
+    "run_dir": "20261126_194542_live_ukcf7D",
+    "description": "Scenario I: Static Obstacle Bypass (Trial 2)",
+    "frames": 444,
+    "files": [
+      "telemetry.csv",
+      "frames.jsonl.gz",
+      "run_config.json"
+    ]
+  },
+  {
+    "trial_id": "I-3",
+    "run_dir": "20261126_202731_live_GfJhh5",
+    "description": "Scenario I / Transition Trial",
+    "frames": 291,
+    "files": [
+      "telemetry.csv",
+      "frames.jsonl.gz",
+      "run_config.json"
+    ]
+  },
+  {
+    "trial_id": "II-1*",
+    "run_dir": "20261126_204114_live_bOuxrc",
+    "description": "Scenario II: Dynamic Pedestrian Crossing Yield (Representative Video & Fig. 8b)",
+    "frames": 389,
+    "files": [
+      "telemetry.csv",
+      "frames.jsonl.gz",
+      "run_config.json"
+    ]
+  },
+  {
+    "trial_id": "II-2",
+    "run_dir": "20261126_202948_live_WH85dE",
+    "description": "Scenario II: Dynamic Pedestrian Crossing (Full Yield Stop)",
+    "frames": 354,
+    "files": [
+      "telemetry.csv",
+      "frames.jsonl.gz",
+      "run_config.json"
+    ]
+  },
+  {
+    "trial_id": "III-1*",
+    "run_dir": "20261126_203858_live_gM0Cva",
+    "description": "Scenario III: Compound Halted Pedestrian + Overtaking Cyclist E-Stop & Bypass (Representative Video & Fig. 8c)",
+    "frames": 400,
+    "files": [
+      "telemetry.csv",
+      "frames.jsonl.gz",
+      "run_config.json"
+    ]
+  },
+  {
+    "trial_id": "III-2",
+    "run_dir": "20261126_203151_live_xJHRxR",
+    "description": "Scenario III: Compound Conflict (Trial 2)",
+    "frames": 306,
+    "files": [
+      "telemetry.csv",
+      "frames.jsonl.gz",
+      "run_config.json"
+    ]
+  }
+]

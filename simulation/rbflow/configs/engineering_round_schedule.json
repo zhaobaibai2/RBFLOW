@@ -1,0 +1,9 @@
+{
+  "evaluator_updates": 2,
+  "actor_updates": 2,
+  "batch_size": 8,
+  "actor_states": 8,
+  "raw_samples": 16,
+  "query_starts": 2,
+  "seed": 0
+}

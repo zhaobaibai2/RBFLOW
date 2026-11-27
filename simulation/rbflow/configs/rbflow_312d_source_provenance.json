@@ -1,0 +1,71 @@
+{
+  "schema": "rbflow-312d-source-provenance-v1",
+  "retrieved_at": "2026-10-07",
+  "target_branch": "feat/rbflow-newscene-1m-20261007",
+  "sources": {
+    "corrected_D_and_task_scenarios_v1": {
+      "remote_ref": "origin/feat/toydrive-core-ablations-20261005",
+      "commit": "59d3ecb59f1ae9625cf8b196a611c0166f43634e",
+      "algorithm_group": "D",
+      "recipe": "mean_risk_cfm",
+      "registered_method_steps": 50000,
+      "observation_dimension": 312,
+      "campaign_budget_steps_per_method_seed": 1000000,
+      "campaign_seeds": [
+        9109,
+        9203,
+        9301
+      ],
+      "integration_file_sha256": {
+        "toydrive/learning.py": "0ced29aa87c74ded8699d82ddffaa9225510eaa4131fe0c053df9f501c89efb8",
+        "toydrive/kernels.py": "595010453f00b8cc317d403e27948ec8bc249ec8ded287c07392085f29567035",
+        "toydrive/step_train.py": "360bdf9dc7da25455efe1da3cdaf5c2e5e69e03e25558f9d4466793d0c8a049f",
+        "toydrive/formal_scenarios.py": "81c9510fb26d83559c593c815271b9cc98a9eee94c218ed20f313092172e0cf2",
+        "task_scenarios_v1/environment.py": "4b8e5776175027da5621a55895f84b22a4054eefe2ac17f55c7eecbf80a77434",
+        "scenarios/task_scenarios_v1/cohort_20261004_integration/manifest.json": "c576160f58fec1c2337de72092d24a7239f469d58c4d0660f34fc11821828c6e"
+      },
+      "registered_scene_manifest_sha256": "c722c4a6a7533a3c58cbe6634deb55d77b1bd9db58002022b3af87a53805a4d7"
+    },
+    "jax_baseline_package": {
+      "remote_ref": "origin/g29-final-latest-20261006",
+      "commit": "19eba472b9b1453e878d3fb415fc02cde84eccc5",
+      "package": "RBFLOW-V4 baseline JAX agents and rule controllers",
+      "methods": [
+        "CFM",
+        "SafeCFM",
+        "SAC",
+        "SAC-Lag",
+        "DASAC",
+        "MPC",
+        "CBF"
+      ]
+    },
+    "cfm_and_safecfm_method_reference": {
+      "remote_ref": "origin/cfm-baselines-20261006",
+      "commit": "d8801312bc2c2852da9fca1efc2ca88e35a1003a"
+    },
+    "mpc_and_cbf_method_reference": {
+      "remote_ref": "origin/mpc-cbf-baselines-20261006",
+      "commit": "33d519dd5f1a98cf29f4baaac88770129a75d832"
+    }
+  },
+  "local_adaptations": [
+    "Integrated the latest corrected D method and registered task_scenarios_v1 code; the D learner, task environment, and scene manifest SHA-256 values match the core-ablation source branch.",
+    "Adapted CFM, SafeCFM, SAC, SAC-Lag, and DASAC collectors to the exact 312-D TaskRoadEnv manifest; MPC and CBF use the same task scenario rows for evaluation.",
+    "Ran fresh initialization for seeds 9109, 9203, and 9301. Interrupted jobs continued from sealed checkpoints within their own campaign run; all final manifests report exactly 1,000,000 actual environment transitions per learned method and seed.",
+    "Recorded JAX GPU runtime receipts (backend gpu, device cuda:0) for all 18 formal learner runs; rollout workers use CPU."
+  ],
+  "upload_policy": "source, configuration, provenance, and compact metric JSON only; no checkpoints, replay buffers, logs, or trajectory arrays",
+  "campaign_record": {
+    "campaign_id": "rbflow_312d_1m_comparison_20261006",
+    "status": "COMPLETE",
+    "config_sha256": "9407a223c47c5f66e3873ce96407fc1018e2a3060371790a1b48c518875bbcaa",
+    "execution_commit": "61d9d7678a2a79c6c44cd83a982fe49127522790",
+    "formal_train_jobs": 18,
+    "formal_eval_summaries": 48,
+    "formal_jobs_passed": 66,
+    "smoke_jobs_passed": 14,
+    "jax_training_backend": "gpu",
+    "jax_training_device": "cuda:0"
+  }
+}

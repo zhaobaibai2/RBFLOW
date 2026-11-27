@@ -1,0 +1,59 @@
+{
+  "schema": "rbflow-312d-task_scenarios_v1-comparison-v1",
+  "scene_manifest": "scenarios/task_scenarios_v1/cohort_20261004_integration/manifest.json",
+  "observation": {
+    "version": "task_scenarios_v1-native-lidar-neighbors-time-v1",
+    "dimension": 312,
+    "action": "steering,longitudinal in [-1,1]"
+  },
+  "seeds": [9109, 9203, 9301],
+  "environment": {
+    "max_steps": 1000,
+    "observation_time_scale_steps": 1000,
+    "physics_dt": 0.01,
+    "decision_repeat": 5,
+    "lidar_rays": 240,
+    "lidar_distance": 50.0,
+    "neighbor_slots": 4,
+    "driving_reward": 1.0,
+    "speed_reward": 0.1,
+    "success_reward": 10.0,
+    "collision_penalty": 5.0,
+    "offroad_penalty": 5.0,
+    "families": ["normal", "follow_brake", "cut_in", "obstacle_boundary", "yield_recover"]
+  },
+  "training": {
+    "shared_environment_steps_per_trainable_method_seed": 50000,
+    "environment_workers_per_lane": 2,
+    "steps_per_update": 8,
+    "batch_size": 256,
+    "learning_starts": 5000,
+    "memory_fraction_per_jax_process": 0.20,
+    "replay_size": 100000,
+    "episode_max_steps": 1000,
+    "initialization": "fresh_random_per_new_seed",
+    "budget_basis": "adapted from corrected latest D 50k method_steps; shared equally across learned methods; distinct from the legacy 50-D formal protocol"
+  },
+  "evaluation": {
+    "roles": ["TEST_ID", "TEST_OOD"],
+    "workers_per_lane": 2,
+    "episode_max_steps": 1000,
+    "scene_pairing": "all methods use the exact same registered role rows"
+  },
+  "methods": [
+    {"id": "D", "kind": "toydrive_mean_risk_cfm", "source_config": "configs/external_formal_D_50k.json", "trainable": true},
+    {"id": "cfm", "kind": "jax_baseline", "algorithm": "cfm_flow", "trainable": true},
+    {"id": "safecfm", "kind": "jax_baseline", "algorithm": "safe_cfm_prediction_correction", "trainable": true},
+    {"id": "sac", "kind": "jax_baseline", "algorithm": "sac", "trainable": true},
+    {"id": "saclag", "kind": "jax_baseline", "algorithm": "sac_lagrangian", "trainable": true},
+    {"id": "dasac", "kind": "jax_baseline", "algorithm": "dasac_fixed_epsilon", "trainable": true},
+    {"id": "mpc", "kind": "rule_based", "rule_method": "mpc", "trainable": false},
+    {"id": "cbf", "kind": "rule_based", "rule_method": "cbf", "trainable": false}
+  ],
+  "reporting": {
+    "unsafe_event": "collision OR offroad",
+    "ttc": "not included in task_scenarios_v1 event definition; report unknown and do not pool as zero-risk",
+    "checkpoint_policy": "local-only; never upload model weights, replay, logs, or trajectory arrays",
+    "git_upload_policy": "commit campaign source/config and compact metric JSON only"
+  }
+}

@@ -1,0 +1,132 @@
+# Dedicated pure-trajectory-tracking configuration for `mpc_node.py` paired with
+# `ros2_rbflow_dynamic_node.py` (2026-11-25 Unified Static + Dynamic Pedestrian/Cyclist Kit).
+#
+# CRITICAL A/B DECOUPLING GUARANTEE (preserved 100% from 2026-11-15/24):
+#   - `avoidance.enabled: false`             -> bypasses `avoidance.py` rule state machine
+#   - `direct_obstacle_mpc.enabled: false`   -> bypasses fusion obstacle terms in IPOPT
+#   - `cbf.enabled: false`, `max_obstacle_points: 0` -> bypasses radar CBF barriers
+#   - `lateral_feedback_gain: 0.0`, `heading_feedback_gain: 0.0`, `q_steering_reference: 0.0`
+#       -> eliminates hidden pullback toward the original lane centerline
+#   - `hard_lateral_stop_enabled: false`, `curve_speed_limit_enabled: false`,
+#     `lateral_recovery_enabled: false`, `software_emergency_brake_enabled: false`
+#       -> guarantees MPC strictly tracks `/rl_trajectory_data` for honest Old Flow vs RBFlow A/B.
+#
+# 2026-11-25 SAFETY UPGRADES (lessons from 2026-11-24 field campaign):
+#   - Fail-safe braking (50%) on hard-stale / invalid RL path / persistent solve failure
+#     (replaces 2026-11-24's 0% blind fallback that let the car roll straight at 2.0 m/s
+#     when CPU inference stalled at 22:11:39!).
+#   - Faster service-brake confirmation (`confirm_frames: 1`, `fall_rate: 2.20 m/s^2`,
+#     `rise_rate: 40%/s`) for crisp yielding to suddenly crossing pedestrians & cyclists.
+
+node:
+  solver: ipopt
+  device: cpu
+  input_topic: surrounding_info_data
+  trajectory_source: rl
+  rl_trajectory_topic: rl_trajectory_data
+  rl_trajectory_stale_timeout: 0.45
+  rl_require_policy_loaded: true
+  debug_topic: mpc_debug_data
+  external_enable_topic: real_policy_enable
+  output_topic: pid_data
+  control_enabled: true
+  control_period: 0.10
+  stale_timeout: 0.30
+  hard_stale_timeout: 0.80
+  failure_brake_after: 15
+  persistent_failure_brake_percentage: 50
+  hard_stale_brake_percentage: 50
+  invalid_path_brake_percentage: 50
+  solve_exception_brake_percentage: 50
+  fusion_topic: fusion_data
+  require_run_mode: false
+  require_drive_gear: false
+
+avoidance:
+  enabled: false
+
+direct_obstacle_mpc:
+  enabled: false
+
+phase_state_machine:
+  corner_entry_distance: 2.0
+  obstacle_follow_enter_distance: 15.0
+  obstacle_follow_exit_distance: 18.0
+  avoidance_offset_threshold: 0.10
+
+vehicle:
+  wheelbase: 1.50
+  steering_ratio: 16.0
+  max_steering_angle_deg: 240.0
+  max_steering_rate_deg_s: 195.0
+  steering_response: 1.0
+  # Zero original-centerline feedback so MPC tracks ONLY `/rl_trajectory_data`.
+  lateral_feedback_gain: 0.0
+  lateral_speed_softening: 1.0
+  heading_feedback_gain: 0.0
+  lateral_error_filter_alpha: 0.28
+  max_acceleration: 0.65
+  max_throttle_percentage: 30
+  max_deceleration: 3.2
+  # CRITICAL SAFETY DEFAULT (lesson from 2026-11-24 22:11:39):
+  # `mpc_node.py::select_rl_reference` uses `vehicle.target_speed` ONLY as the
+  # fallback speed when `/rl_trajectory_data` is missing, warming up, or stale.
+  # Normal fresh RL frames override this with `RLTrajectoryInterface.target_speed`
+  # up to `max_speed`. Setting 0.0 guarantees fail-safe stop on any RL gap!
+  target_speed: 0.0
+  max_speed: 3.5
+  lateral_recovery_enabled: false
+  curve_speed_limit_enabled: false
+  hard_lateral_stop_enabled: false
+  software_emergency_brake_enabled: false
+  acceleration_deadband: 0.04
+  minimum_service_deceleration: 0.70
+  service_brake_speed_margin: 0.20
+  target_speed_rise_rate: 0.85
+  target_speed_fall_rate: 2.20
+  service_brake_confirm_frames: 1
+  service_brake_rise_rate_percentage_s: 40.0
+
+mpc:
+  horizon: 12
+  prediction_dt: 0.50
+  iterations: 15
+  learning_rate: 0.12
+  tolerance: 0.001
+  max_solve_time: 0.06
+  solve_deadline: 0.14
+  q_lateral: 60.0
+  q_longitudinal: 1.0
+  q_yaw: 18.0
+  q_speed: 14.0
+  r_acceleration: 0.15
+  r_deceleration: 0.40
+  r_deceleration_l1: 0.0
+  r_acceleration_delta: 0.18
+  r_steering: 0.08
+  r_delta: 4.5
+  q_terminal_lateral: 80.0
+  q_terminal_longitudinal: 2.0
+  q_terminal_yaw: 25.0
+  q_steering_reference: 0.0
+  q_right_deviation: 0.0
+  q_obstacle_proximity: 0.0
+  cbf_penalty: 0.0
+
+cbf:
+  enabled: false
+  lane_half_width: 4.5
+  lane_alpha: 0.25
+  obstacle_alpha: 0.35
+  minimum_obstacle_distance: 2.5
+  collision_radius: 2.2
+  obstacle_distance_scale: 50.0
+  max_obstacle_range: 25.0
+  max_obstacle_points: 0
+  forward_center_deg: 90.0
+  forward_width_deg: 60.0
+
+recording:
+  enabled: true
+  directory: /home/nvidia/AutoDrive/datas/mpc_rbflow_1125
+  flush_interval: 20
